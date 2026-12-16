@@ -22,8 +22,9 @@ const midnights = (now, n = 3) => Array.from({ length: n }, (_, i) => { const d 
 const weekOf = (day, firstWeekday = 0) => daysFrom(day - (partsOf(day).weekday - firstWeekday + 7) % 7, 7);
 
 const { ground, ink, muted, accent, t, second, root: base } = system({ ground: { light: "#FFFFFF", dark: "#111214" }, well: { light: "#F2F2F4", dark: "#1E1F22" }, ink: { light: "#111111", dark: "#F2F2F2" }, gray: { light: "#111111B3", dark: "#F2F2F2B3" }, muted: { light: "#1111119E", dark: "#F2F2F28C" }, accent: { light: "#C8262E", dark: "#FF6B6B" } });
-const SPAN = 35, TEN = 600000, LEFT = { maxWidth: "infinity", frameAlign: "leading" };
-const EVENT = /^https:\/\/www\.google\.com\/calendar\/event\?/, safe = u => (typeof u === "string" && EVENT.test(u) && !/[\\\s]/.test(u) ? u : "");
+const SPAN = 28, CAP = 150, TEN = 600000, LEFT = { maxWidth: "infinity", frameAlign: "leading" };
+// Keep only the event's id from its link, to save room: the Link is built again in render().
+const LINK = "https://www.google.com/calendar/event?eid=", eidOf = u => { const m = typeof u === "string" && /^https:\/\/www\.google\.com\/calendar\/event\?eid=([A-Za-z0-9_-]+)(&|$)/.exec(u); return m ? m[1] : ""; };
 // "+" opens Google Calendar's new-event page for that day, as an all-day item: the widget cannot take typing.
 const ymd = d => { const p = partsOf(d); return p.year + String(p.month).padStart(2, "0") + String(p.n).padStart(2, "0"); };
 const addUrl = d => "https://calendar.google.com/calendar/r/eventedit?dates=" + ymd(d) + "/" + ymd(d + 1);
@@ -36,7 +37,7 @@ const rowsOf = ({ data: d }, zone) => {
   return d.events.filter(e => e && e.status !== "cancelled" && !/^working/i.test(e.eventType || "") && !e.attendees?.some?.(p => p?.self && p.responseStatus === "declined")).map(e => {
     const allDay = !e.start?.dateTime, a = allDay ? 0 : Date.parse(e.start.dateTime), b = allDay ? 0 : Date.parse(e.end?.dateTime);
     const s = dayOf(allDay ? e.start?.date : a, zone), end = allDay ? dayOf(e.end?.date, zone) - 1 : dayOf(Math.max(a, b - 1), zone);
-    return { id: String(e.id || e.summary || s), t: String(e.summary || "Busy"), s, e: isNaN(end) ? s : Math.max(s, end), a, b: isNaN(b) ? a : b, u: safe(e.htmlLink) };
+    return { id: String(e.id || e.summary || s), t: String(e.summary || "Busy"), s, e: isNaN(end) ? s : Math.max(s, end), a, b: isNaN(b) ? a : b, u: eidOf(e.htmlLink) };
   }).filter(x => !isNaN(x.s));
 };
 const on = (x, d) => x.s <= d && x.e >= d;
@@ -49,13 +50,21 @@ const viewOf = (s, today) => (s.selOn === today && typeof s.sel === "number" ? s
 
 widget = {
   layout: 2,
-  initialState: { events: [], from: 0, at: 0, done: {}, sel: null, selOn: 0 },
+  initialState: { events: [], from: 0, at: 0, done: {}, sel: null, selOn: 0, more: false },
   refreshMinutes: 5,
   leftOut: { small: ["shift", "pick", "refresh"], medium: ["shift"] },
   async load(ctx) {
     const s = ctx.state, today = dayOf(ctx.now, ctx.timeZone), from = weekOf(today, 1)[0] - 7;
-    const r = await connector.call("list_events", { startTime: iso(from), endTime: iso(from + SPAN), timeZone: ctx.timeZone, orderBy: "startTime", pageSize: 60 });
-    s.events = rowsOf(r, ctx.timeZone).filter(x => x.e >= from).slice(0, 80); s.from = from; s.at = ctx.now;
+    // Every calendar of the account, as the Calendar app shows them: 1 list, then their events side by side.
+    const c = await connector.call("list_calendars", {}), cd = c.data;
+    if (!cd || (cd.calendars !== undefined && !Array.isArray(cd.calendars))) throw new Error("list_calendars gave another shape");
+    const ids = [...new Set((cd.calendars || []).map(k => String(k?.id || "")).filter(Boolean))].slice(0, 6);
+    const got = await Promise.allSettled((ids.length ? ids : ["primary"]).map(calendarId =>
+      connector.call("list_events", { calendarId, startTime: iso(from), endTime: iso(from + SPAN), timeZone: ctx.timeZone, orderBy: "startTime", pageSize: 100 })));
+    const ok = got.filter(g => g.status === "fulfilled").map(g => g.value);
+    if (!ok.length) throw got[0].reason;
+    const seen = new Set(), all = ok.flatMap(r => rowsOf(r, ctx.timeZone)).filter(x => x.e >= from && !seen.has(x.id) && seen.add(x.id)).sort((p, q) => p.s - q.s || p.a - q.a);
+    s.events = all.slice(0, CAP); s.more = all.length > CAP || ok.length < got.length || ok.some(r => r.data?.nextPageToken); s.from = from; s.at = ctx.now;
     for (const k of Object.keys(s.done)) if (+k.split("@").pop() < from) delete s.done[k];
   },
   timeline(ctx) { const at = ctx.state.events.filter(x => x.a > ctx.now + TEN).slice(0, 4).flatMap(x => [x.a - TEN, x.a + TEN]);
@@ -81,7 +90,7 @@ widget = {
     const tick = x => Button({ action: "tick", args: { key: x.key }, layoutPriority: 1 }, Icon(x.done ? "check-square" : "square", { font: 20, color: x.done ? muted : ink, width: 32, height: 32, fixedSize: true, label: x.done ? "Done" : "Not done" }));
     const row = (x, h, font) => {
       const words = VStack({ height: h, ...LEFT }, Text(when(x) + " · " + x.t, { font, color: x.done ? muted : ink, lineLimit: 2, privacy: true, ...LEFT }));
-      return HStack({ spacing: 4, height: h, ...LEFT }, tick(x), x.u ? Link(x.u, words) : words);
+      return HStack({ spacing: 4, height: h, ...LEFT }, tick(x), x.u ? Link(LINK + x.u, words) : words);
     };
     // Small: 1 item a page, its whole title, its time beside the tick.
     const card = (x, h) => VStack({ align: "leading", spacing: 4, height: h, ...LEFT },
@@ -115,7 +124,7 @@ widget = {
     // The week's progress: each item on each of its days, ticked or not.
     const wk = weekOf(view, 1).flatMap(d => itemsOf(s, d)), wdone = wk.filter(x => x.done).length;
     const week = VStack({ align: "leading", spacing: 8, height: 40, ...LEFT },
-      HStack({ ...LEFT }, t("This week", 15, "semibold", LEFT), t(wk.length ? wdone + " of " + wk.length + " done" : "Nothing yet", 15, "regular", { color: muted, fixedSize: true, contentTransition: "numericText", privacy: true })),
+      HStack({ ...LEFT }, t("This week", 15, "semibold", LEFT), t(wk.length ? wdone + " of " + wk.length + (s.more ? "+" : "") + " done" : "Nothing yet", 15, "regular", { color: muted, fixedSize: true, contentTransition: "numericText", privacy: true })),
       Progress({ value: wdone, total: Math.max(1, wk.length), tint: accent, privacy: true }));
     const fit = (room, min) => { const n = Math.max(1, Math.floor((room - 32) / min)); return Math.floor((room - 32) / n); };
     if (f === "extraWide") return HStack({ ...base, spacing: 32, align: "top" }, VStack({ align: "leading", spacing: 12, ...FULL }, top, strip, Spacer(), week), VStack({ ...FULL }, list(fit(ctx.height - 40, 56), 13)));

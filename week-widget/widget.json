@@ -1,8 +1,8 @@
 {
- "skill": "c088a724.3ec04243",
+ "skill": "c088a724.7ceeaa1a",
  "harness": "1.1",
  "name": "My Week Planner",
- "prompt": "A widget for iPhone and iPad that shows my calendar from Google Calendar: each day and week with its events and to-dos, a MinimaList-style list with tick boxes, and add task right on the widget.Always keep update realtime fastest with Google Calendar.",
+ "prompt": "A widget for iPhone and iPad that shows my calendar from Google Calendar, all my calendars, not only the main one: each day and week with its events and to-dos, a MinimaList-style list with tick boxes, and add task right on the widget.Always keep update realtime fastest with Google Calendar.",
  "look": {
   "level": 3,
   "style": "Plain planner page",
@@ -21,9 +21,11 @@
  "connector": {
   "name": "Google Calendar",
   "tools": [
+   "list_calendars",
    "list_events"
   ],
   "reads": [
+   "list_calendars",
    "list_events"
   ]
  },
