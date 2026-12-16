@@ -24,6 +24,9 @@ const weekOf = (day, firstWeekday = 0) => daysFrom(day - (partsOf(day).weekday -
 const { ground, ink, muted, accent, t, second, root: base } = system({ ground: { light: "#FFFFFF", dark: "#111214" }, well: { light: "#F2F2F4", dark: "#1E1F22" }, ink: { light: "#111111", dark: "#F2F2F2" }, gray: { light: "#111111B3", dark: "#F2F2F2B3" }, muted: { light: "#1111119E", dark: "#F2F2F28C" }, accent: { light: "#C8262E", dark: "#FF6B6B" } });
 const SPAN = 35, TEN = 600000, LEFT = { maxWidth: "infinity", frameAlign: "leading" };
 const EVENT = /^https:\/\/www\.google\.com\/calendar\/event\?/, safe = u => (typeof u === "string" && EVENT.test(u) && !/[\\\s]/.test(u) ? u : "");
+// "+" opens Google Calendar's new-event page for that day, as an all-day item: the widget cannot take typing.
+const ymd = d => { const p = partsOf(d); return p.year + String(p.month).padStart(2, "0") + String(p.n).padStart(2, "0"); };
+const addUrl = d => "https://calendar.google.com/calendar/r/eventedit?dates=" + ymd(d) + "/" + ymd(d + 1);
 const iso = d => { const p = partsOf(d), two = n => String(n).padStart(2, "0"); return p.year + "-" + two(p.month) + "-" + two(p.n) + "T00:00:00"; };
 
 // Google leaves the list out when there is no event. Another shape is a failure.
@@ -48,7 +51,7 @@ widget = {
   layout: 2,
   initialState: { events: [], from: 0, at: 0, done: {}, sel: null, selOn: 0 },
   refreshMinutes: 5,
-  leftOut: { small: ["shift", "pick", "refresh"] },
+  leftOut: { small: ["shift", "pick", "refresh"], medium: ["shift"] },
   async load(ctx) {
     const s = ctx.state, today = dayOf(ctx.now, ctx.timeZone), from = weekOf(today, 1)[0] - 7;
     const r = await connector.call("list_events", { startTime: iso(from), endTime: iso(from + SPAN), timeZone: ctx.timeZone, orderBy: "startTime", pageSize: 60 });
@@ -92,15 +95,16 @@ widget = {
         : VStack({ ...base, align: "leading", spacing: 0 }, t(head, 15, "semibold", { height: 32, color: red, ...LEFT }), empty());
     }
     if (f === "medium") {
-      const rail = VStack({ align: "leading", spacing: 0, width: 76, maxHeight: "infinity" },
-        Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 76, frameAlign: "leading" },
+      const rail = VStack({ align: "leading", spacing: 0, width: 84, maxHeight: "infinity" },
+        Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 84, frameAlign: "leading" },
           second(sayDay(view, L, { weekday: "short" }) + ", " + sayDay(view, L, { month: "short" }), 15, { minScale: 0.8 }), t(partsOf(view).n, 34, "bold", { color: red }))),
-        Spacer(), HStack({ spacing: 8, margin: { leading: -4 } }, nav(1)));
+        Spacer(), Link(addUrl(view), HStack({ spacing: 6, height: 32, padding: { horizontal: 10 }, margin: { leading: -4 }, border: { color: { color: ink, opacity: 0.2 }, width: 1 }, cornerRadius: 16 },
+          Icon("plus", { font: 17, weight: "semibold", color: ink }), t("Add", 15, "semibold", { fixedSize: true }))));
       return HStack({ ...base, spacing: 12, align: "top" }, rail, list(Math.floor((ctx.height - 72) / 2), 13));
     }
     const top = HStack({ height: 52, ...LEFT },
-      Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 200, frameAlign: "leading" }, second(sayDay(view, L, { month: "long", day: "numeric", year: "numeric" }), 15), t(sayDay(view, L, { weekday: "long" }), 28, "bold", { color: red, minScale: 0.8 }))),
-      Spacer(), HStack({ spacing: 8, margin: { trailing: -4 } }, nav(7)));
+      Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 180, frameAlign: "leading" }, second(sayDay(view, L, { month: "long", day: "numeric", year: "numeric" }), 15, { minScale: 0.8 }), t(sayDay(view, L, { weekday: "long" }), 28, "bold", { color: red, minScale: 0.8 }))),
+      Spacer(), HStack({ spacing: 8, margin: { trailing: -4 } }, nav(7), Link(addUrl(view), Icon("plus", { label: "Add task", font: 17, weight: "bold", color: ink, width: 32, height: 32 }))));
     const strip = HStack({ spacing: 0, height: 56, ...LEFT }, weekOf(view, 1).map(d => Button({ action: "pick", args: { day: d }, maxWidth: "infinity" },
       VStack({ spacing: 2, maxWidth: "infinity" }, t(sayDay(d, L, { weekday: "narrow" }), 13, "regular", { color: muted }),
         t(partsOf(d).n, 15, "semibold", { color: d === view ? ground : d === today ? accent : ink, width: 32, height: 32, background: d === view ? ink : "clear", clip: "circle" }),
