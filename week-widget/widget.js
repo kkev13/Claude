@@ -69,49 +69,51 @@ widget = {
     const f = ctx.family, s = ctx.state, z = ctx.timeZone, L = ctx.locale, today = dayOf(ctx.now, z), view = viewOf(s, today);
     const clock = formatOf(L, { hour: "numeric", minute: "2-digit", hour12: ctx.units.hours === 12, timeZone: z }), hm = x => clock.format(new Date(x));
     const items = agenda(s, view), open = itemsOf(s, view).filter(x => !x.done).length, red = view === today ? accent : ink;
-    const head = f === "medium" ? (open ? open + " left" : itemsOf(s, view).length ? "Done" : "Free") : open ? count(open, "item") + " left" : itemsOf(s, view).length ? "All done" : "Free day";
+    const head = f !== "large" && f !== "extraLarge" && f !== "extraWide" ? (open ? open + " left" : itemsOf(s, view).length ? "Done" : "Free") : open ? count(open, "item") + " left" : itemsOf(s, view).length ? "All done" : "Free day";
     const wd = x => (x.d === view ? "" : sayDay(x.d, L, { weekday: "short" }) + " ");
     const when = x => wd(x) + (!x.a ? "All day" : dayOf(x.a, z) === x.d ? hm(x.a) : dayOf(x.b, z) === x.d ? "to " + hm(x.b) : "All day");
-    const row = (x, h, font, small) => {
-      const c = x.done ? muted : ink, P = { privacy: true, ...LEFT };
-      const words = small ? VStack({ align: "leading", spacing: 4, height: h, ...LEFT }, t(x.t, font, "semibold", { color: c, ...P }), t(when(x), font, "regular", { color: muted, ...P }))
-        : VStack({ height: h, ...LEFT }, Text(when(x) + " · " + x.t, { font, color: c, lineLimit: 2, ...P }));
-      return HStack({ spacing: 4, height: h, ...LEFT },
-        Button({ action: "tick", args: { key: x.key }, layoutPriority: 1 }, Icon(x.done ? "check-square" : "square", { font: 20, color: x.done ? muted : ink, width: 32, height: 32, fixedSize: true, label: x.done ? "Done" : "Not done" })),
-        x.u && !small ? Link(x.u, words) : words);
+    const tick = x => Button({ action: "tick", args: { key: x.key }, layoutPriority: 1 }, Icon(x.done ? "check-square" : "square", { font: 20, color: x.done ? muted : ink, width: 32, height: 32, fixedSize: true, label: x.done ? "Done" : "Not done" }));
+    const row = (x, h, font) => {
+      const words = VStack({ height: h, ...LEFT }, Text(when(x) + " · " + x.t, { font, color: x.done ? muted : ink, lineLimit: 2, privacy: true, ...LEFT }));
+      return HStack({ spacing: 4, height: h, ...LEFT }, tick(x), x.u ? Link(x.u, words) : words);
     };
+    // Small: 1 item a page, its whole title, its time beside the tick.
+    const card = (x, h) => VStack({ align: "leading", spacing: 4, height: h, ...LEFT },
+      t(x.t, 15, "semibold", { color: x.done ? muted : ink, lineLimit: 3, privacy: true, ...LEFT }), Spacer({ minLength: 0 }),
+      HStack({ spacing: 4, ...LEFT }, tick(x), t(when(x), 13, "regular", { color: muted, privacy: true, ...LEFT })));
     const empty = () => VStack({ spacing: 6, ...FULL }, Icon("calendar-check", { font: 28, style: "duotone", color: ink, fill: accent, label: "Calendar" }), second(s.at ? "Nothing planned" : "Opening", 15));
-    const list = (h, font) => ZStack({ align: "topTrailing", ...FULL }, items.length ? List({ id: "day", spacing: 0 }, Header({ height: 32, padding: { trailing: 36 } }, t(head, f === "medium" ? 13 : 17, "semibold", { ...LEFT, minScale: 0.8 })), items.map(x => row(x, h, font, false))) : empty(),
+    const list = (h, font) => ZStack({ align: "topTrailing", ...FULL }, items.length ? List({ id: "day", spacing: 0 }, Header({ height: 32, padding: { trailing: 36 } }, t(head, f === "medium" ? 13 : 17, "semibold", { ...LEFT, minScale: 0.8 })), items.map(x => row(x, h, font))) : empty(),
       btn("arrow-clockwise", "Refresh", "refresh", {}, false, { margin: { trailing: -4 } }));
     const btn = (icon, label, action, args, hidden, o = {}) => Button({ action, args, hidden, ...o }, Icon(icon, { label, font: 17, color: muted, width: 32, height: 32 }));
     const lo = s.from || today - 7, hi = lo + SPAN - 1;
     const nav = by => [btn("caret-left", "Back", "shift", { by: -by }, view - by < lo && view <= lo), btn("caret-right", "Forward", "shift", { by }, view >= hi)];
     if (f === "small") {
-      const day = sayDay(view, L, { weekday: "short", day: "numeric" });
-      return items.length ? List({ ...base, id: "day", spacing: 0 }, Header({ height: 32 }, t(day, 15, "semibold", { ...LEFT, color: red })), items.map(x => row(x, Math.floor((ctx.height - 72) / 2), 13, true)))
-        : VStack({ ...base, align: "leading", spacing: 0 }, t(day, 15, "semibold", { height: 32, color: red, ...LEFT }), empty());
+      return items.length ? List({ ...base, id: "day", spacing: 0 }, Header({ height: 32 }, t(head, 15, "semibold", { ...LEFT, color: red })), items.map(x => card(x, ctx.height - 72)))
+        : VStack({ ...base, align: "leading", spacing: 0 }, t(head, 15, "semibold", { height: 32, color: red, ...LEFT }), empty());
     }
     if (f === "medium") {
-      const rail = VStack({ align: "leading", spacing: 0, width: 100, maxHeight: "infinity" },
-        Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 100, frameAlign: "leading" },
-          second(sayDay(view, L, { weekday: "long" }), 15, { minScale: 0.8 }), t(sayDay(view, L, { month: "short", day: "numeric" }), 28, "bold", { color: red, minScale: 0.8 }))),
+      const rail = VStack({ align: "leading", spacing: 0, width: 76, maxHeight: "infinity" },
+        Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 76, frameAlign: "leading" },
+          second(sayDay(view, L, { weekday: "short" }) + ", " + sayDay(view, L, { month: "short" }), 15, { minScale: 0.8 }), t(partsOf(view).n, 34, "bold", { color: red }))),
         Spacer(), HStack({ spacing: 8, margin: { leading: -4 } }, nav(1)));
       return HStack({ ...base, spacing: 12, align: "top" }, rail, list(Math.floor((ctx.height - 72) / 2), 13));
     }
     const top = HStack({ height: 52, ...LEFT },
-      Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2 }, second(sayDay(view, L, { month: "long", year: "numeric" }), 15), t(sayDay(view, L, { weekday: "short", day: "numeric" }), 28, "bold", { color: red }))),
+      Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 200, frameAlign: "leading" }, second(sayDay(view, L, { month: "long", day: "numeric", year: "numeric" }), 15), t(sayDay(view, L, { weekday: "long" }), 28, "bold", { color: red, minScale: 0.8 }))),
       Spacer(), HStack({ spacing: 8, margin: { trailing: -4 } }, nav(7)));
     const strip = HStack({ spacing: 0, height: 56, ...LEFT }, weekOf(view, 1).map(d => Button({ action: "pick", args: { day: d }, maxWidth: "infinity" },
       VStack({ spacing: 2, maxWidth: "infinity" }, t(sayDay(d, L, { weekday: "narrow" }), 13, "regular", { color: muted }),
         t(partsOf(d).n, 15, "semibold", { color: d === view ? ground : d === today ? accent : ink, width: 32, height: 32, background: d === view ? ink : "clear", clip: "circle" }),
         Circle({ fill: accent, width: 4, height: 4, hidden: !s.events.some(x => on(x, d)), privacy: true })))));
-    const first = weekOf(today, 1)[0], ahead = s.events.filter(x => x.e >= first && x.s < first + 28).length;
-    const month = HStack({ spacing: 16, height: 88, ...LEFT }, Dots({ data: daysFrom(first, 28).map(d => Math.min(1, s.events.filter(x => on(x, d)).length / 3)), columns: 7, gap: 0.3, color: accent, today: today - first, height: 88, privacy: true }),
-      VStack({ align: "leading", spacing: 6, ...LEFT }, t("Next 4 weeks", 15, "semibold"), second(count(ahead, "event"), 15)));
+    // The week's progress: each item on each of its days, ticked or not.
+    const wk = weekOf(view, 1).flatMap(d => itemsOf(s, d)), wdone = wk.filter(x => x.done).length;
+    const week = VStack({ align: "leading", spacing: 8, height: 40, ...LEFT },
+      HStack({ ...LEFT }, t("This week", 15, "semibold", LEFT), t(wk.length ? wdone + " of " + wk.length + " done" : "Nothing yet", 15, "regular", { color: muted, fixedSize: true, contentTransition: "numericText", privacy: true })),
+      Progress({ value: wdone, total: Math.max(1, wk.length), tint: accent, privacy: true }));
     const fit = (room, min) => { const n = Math.max(1, Math.floor((room - 32) / min)); return Math.floor((room - 32) / n); };
-    if (f === "extraWide") return HStack({ ...base, spacing: 32, align: "top" }, VStack({ align: "leading", spacing: 12, ...FULL }, top, strip, Spacer(), month), VStack({ ...FULL }, list(fit(ctx.height - 40, 56), 13)));
-    const xl = f === "extraLarge", room = ctx.height - 40 - 52 - 56 - 24 - (xl ? 100 : 0);
-    return VStack({ ...base, align: "leading", spacing: 12 }, top, strip, VStack({ maxWidth: "infinity", height: room }, list(fit(room, xl ? 48 : 37), 13)), xl ? month : null);
+    if (f === "extraWide") return HStack({ ...base, spacing: 32, align: "top" }, VStack({ align: "leading", spacing: 12, ...FULL }, top, strip, Spacer(), week), VStack({ ...FULL }, list(fit(ctx.height - 40, 56), 13)));
+    const xl = f === "extraLarge", room = ctx.height - 40 - 52 - 56 - 24 - (xl ? 52 : 0);
+    return VStack({ ...base, align: "leading", spacing: 12 }, top, strip, VStack({ maxWidth: "infinity", height: room }, list(fit(room, xl ? 48 : 37), 13)), xl ? week : null);
   },
   extraWide: ctx => widget.render(ctx),
   lockScreen: {
