@@ -72,7 +72,10 @@ widget = {
     const f = ctx.family, s = ctx.state, z = ctx.timeZone, L = ctx.locale, today = dayOf(ctx.now, z), view = viewOf(s, today);
     const clock = formatOf(L, { hour: "numeric", minute: "2-digit", hour12: ctx.units.hours === 12, timeZone: z }), hm = x => clock.format(new Date(x));
     const items = agenda(s, view), open = itemsOf(s, view).filter(x => !x.done).length, red = view === today ? accent : ink;
-    const head = f !== "large" && f !== "extraLarge" && f !== "extraWide" ? (open ? open + " left" : itemsOf(s, view).length ? "Done" : "Free") : open ? count(open, "item") + " left" : itemsOf(s, view).length ? "All done" : "Free day";
+    // Nothing on the day but more later: say what the list below holds.
+    const short = f === "small" || f === "medium", dayN = itemsOf(s, view).length, later = items.length - dayN;
+    const head = open ? (short ? open + " left" : count(open, "item") + " left") : dayN ? (short ? "Done" : "All done")
+      : later ? later + (short ? " ahead" : " coming up") : short ? "Free" : "Free day";
     const wd = x => (x.d === view ? "" : sayDay(x.d, L, { weekday: "short" }) + " ");
     const when = x => wd(x) + (!x.a ? "All day" : dayOf(x.a, z) === x.d ? hm(x.a) : dayOf(x.b, z) === x.d ? "to " + hm(x.b) : "All day");
     const tick = x => Button({ action: "tick", args: { key: x.key }, layoutPriority: 1 }, Icon(x.done ? "check-square" : "square", { font: 20, color: x.done ? muted : ink, width: 32, height: 32, fixedSize: true, label: x.done ? "Done" : "Not done" }));
