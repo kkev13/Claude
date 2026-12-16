@@ -1,0 +1,7 @@
+# Private calendar sample and generated previews: never commit
+replies.json
+*.svg
+index.html
+preview.json
+kept/
+start.js

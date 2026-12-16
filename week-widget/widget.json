@@ -1,0 +1,43 @@
+{
+ "skill": "c088a724.7e78f7c8",
+ "harness": "1.1",
+ "name": "My Week Planner",
+ "prompt": "A widget for iPhone and iPad that shows my calendar from Google Calendar: each day and week with its events and to-dos, a MinimaList-style list with tick boxes. Always keep update realtime fastest with Google Calendar.",
+ "look": {
+  "level": 3,
+  "style": "Plain planner page",
+  "idea": "What is on my day, and this week",
+  "hero": "The picked day over a row of 7 dates",
+  "archetype": "color-coded list",
+  "palette": "white card, black ink, red for today",
+  "type": "default, day 28, rows 15"
+ },
+ "hosts": [
+  "www.google.com"
+ ],
+ "location": false,
+ "settings": [],
+ "connector": {
+  "name": "Google Calendar",
+  "tools": [
+   "list_events"
+  ],
+  "reads": [
+   "list_events"
+  ]
+ },
+ "updates": [
+  {
+   "kind": "poll",
+   "origin": "asked",
+   "words": "always keep update realtime fastest",
+   "minutes": 5,
+   "wanted": 1
+  },
+  {
+   "kind": "clock",
+   "origin": "inferred",
+   "every": 1440
+  }
+ ]
+}
