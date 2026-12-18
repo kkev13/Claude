@@ -165,19 +165,19 @@ widget = {
     const wd = x => (x.d === view ? "" : sayDay(x.d, L, { weekday: "short" }) + " ");
     const when = x => wd(x) + (!x.a ? "All day" : dayOf(x.a, z) === x.d ? hm(x.a) : dayOf(x.b, z) === x.d ? "to " + hm(x.b) : "All day");
     // Done: from large on a Toggle (a Button on each row runs the iPhone out of memory), a word in medium, a check in small. Events have none.
-    // The box: empty, then a trash can for FADE ms (in the accent while a second tap is asked), then the row goes. Events have a calendar mark, no box.
+    // The box: empty, then a trash can for FADE ms (filled red while iOS asks for one more tap to confirm), then the row goes. Events have a calendar mark, no box.
     const armed = x => s.armed?.id === x.id && s.armed.until > ctx.now;
     const key = x => !x.k ? Icon("calendar-blank", { font: 17, color: muted, width: 32, height: 32, fixedSize: true, layoutPriority: 1, label: "Event" })
-      : Button({ action: x.done ? "del" : "tick", args: { id: x.id }, layoutPriority: 1 }, Icon(x.done ? "trash" : "circle", { font: 20, color: armed(x) ? accent : hue(x), width: 32, height: 32, fixedSize: true, label: armed(x) ? "Tap again to delete" : x.done ? "Delete" : "Not done" }));
+      : Button({ action: x.done ? "del" : "tick", args: { id: x.id }, layoutPriority: 1 }, Icon(x.done ? "trash" : "circle", { font: 20, style: armed(x) ? "fill" : "regular", color: armed(x) ? accent : hue(x), width: 32, height: 32, fixedSize: true, label: armed(x) ? "Tap again to delete" : x.done ? "Delete" : "Not done" }));
     const row = (x, h, font) => {
-      const words = VStack({ height: h, ...LEFT }, Text((armed(x) ? "Tap again · " : "") + when(x) + " · " + x.t, { font, color: hue(x), lineLimit: 2, privacy: true, ...LEFT }));
+      const words = VStack({ height: h, ...LEFT }, Text(when(x) + " · " + x.t, { font, color: hue(x), lineLimit: 2, lineGap: 1, privacy: true, ...LEFT }));
       return HStack({ spacing: 4, height: h, ...LEFT }, key(x), x.u ? Link(LINK + x.u, words) : words);
     };
     // Small: 1 item a page, its whole title, its time beside Done.
     const card = (x, h) => VStack({ align: "leading", spacing: 4, height: h, ...LEFT },
       t(x.t, 15, "semibold", { color: hue(x), lineLimit: 3, privacy: true, ...LEFT }), Spacer({ minLength: 0 }),
       HStack({ spacing: 4, ...LEFT }, key(x), VStack({ align: "leading", spacing: 0, ...LEFT },
-        t(armed(x) ? "Tap again" : when(x), 13, armed(x) ? "semibold" : "regular", { color: armed(x) ? accent : muted, privacy: true, ...LEFT }), t(lunarNum(x.d), 13, "regular", { color: muted, minScale: 0.8, ...LEFT }))));
+        t(when(x), 13, "regular", { color: muted, privacy: true, ...LEFT }), t(lunarNum(x.d), 13, "regular", { color: muted, minScale: 0.8, ...LEFT }))));
     const empty = () => VStack({ spacing: 6, ...FULL }, Icon("calendar-check", { font: 28, style: "duotone", color: ink, fill: accent, label: "Calendar" }), second(!s.at ? "Opening" : dayN ? "All done" : "Nothing planned", 15));
     const list = (h, font) => ZStack({ align: "topTrailing", ...FULL }, items.length ? List({ id: "day", spacing: 0 }, Header({ height: 32, padding: { trailing: 36 } }, t(head, f === "medium" ? 13 : 17, "semibold", { ...LEFT, minScale: 0.8 })), items.map(x => row(x, h, font))) : empty(),
       btn("arrow-clockwise", "Refresh", "refresh", {}, false, { margin: { trailing: -4 } }));
@@ -211,8 +211,8 @@ widget = {
     const week = HStack({ height: 24, ...LEFT }, t("This week", 15, "semibold", LEFT), t(wk ? wk + (s.more ? "+" : "") + (wk === 1 ? " task left" : " tasks left") : "No tasks left", 15, "regular", { color: muted, fixedSize: true, contentTransition: "numericText", privacy: true }));
     const fit = (room, min) => { const n = Math.max(1, Math.floor((room - 32) / min)); return Math.floor((room - 32) / n); };
     if (f === "extraWide") return HStack({ ...base, spacing: 32, align: "top" }, VStack({ align: "leading", spacing: 12, ...FULL }, top, strip, Spacer(), week), VStack({ ...FULL }, list(fit(ctx.height - 40, 56), 13)));
-    const xl = f === "extraLarge", room = ctx.height - 40 - 52 - 62 - 16 - (xl ? 32 : 0);
-    return VStack({ ...base, align: "leading", spacing: 8 }, top, strip, VStack({ maxWidth: "infinity", height: room }, list(fit(room, xl ? 48 : 37), 13)), xl ? week : null);
+    const xl = f === "extraLarge", room = ctx.height - 40 - 52 - 62 - 12 - (xl ? 32 : 0);
+    return VStack({ ...base, align: "leading", spacing: 6 }, top, strip, VStack({ maxWidth: "infinity", height: room }, list(fit(room, xl ? 48 : 37), 13)), xl ? week : null);
   },
   extraWide: ctx => widget.render(ctx),
   lockScreen: {
