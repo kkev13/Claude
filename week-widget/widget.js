@@ -49,9 +49,8 @@ const LUNAR = new Map(), lunarOf = day => { if (LUNAR.has(day)) return LUNAR.get
   const diff = Math.round((start - a11) / MOON_MONTH); let m = diff + 11, leap = false;
   if (b11 - a11 > 365) { const lo = leapOff(a11); if (diff >= lo) { m = diff + 10; leap = diff === lo; } }
   const r = [day - start + 1, m > 12 ? m - 12 : m, leap]; LUNAR.set(day, r); return r; };
-// Under a date, as Vietnamese calendars write it: the lunar day, and "Thg 11" on the first of a lunar month.
-const lunarShort = day => { const [d, m, leap] = lunarOf(day); return d === 1 ? "Thg " + m + (leap ? "n" : "") : String(d); };
-const lunarFull = day => { const [d, m, leap] = lunarOf(day); return "ÂL " + d + "/" + m + (leap ? " nhuận" : ""); };
+// The lunar day as a bare number; on the first of a lunar month, day/month.
+const lunarNum = day => { const [d, m] = lunarOf(day); return d === 1 ? d + "/" + m : String(d); };
 const weekOf = (day, firstWeekday = 0) => daysFrom(day - (partsOf(day).weekday - firstWeekday + 7) % 7, 7);
 
 const { ground, ink, muted, accent, t, second, root: base } = system({ ground: { light: "#FFFFFF", dark: "#111214" }, well: { light: "#F2F2F4", dark: "#1E1F22" }, ink: { light: "#111111", dark: "#F2F2F2" }, gray: { light: "#111111B3", dark: "#F2F2F2B3" }, muted: { light: "#1111119E", dark: "#F2F2F28C" }, accent: { light: "#C8262E", dark: "#FF6B6B" } });
@@ -129,7 +128,7 @@ widget = {
     const card = (x, h) => VStack({ align: "leading", spacing: 4, height: h, ...LEFT },
       t(x.t, 15, "semibold", { color: x.done ? muted : ink, lineLimit: 3, privacy: true, ...LEFT }), Spacer({ minLength: 0 }),
       HStack({ spacing: 4, ...LEFT }, tick(x), VStack({ align: "leading", spacing: 0, ...LEFT },
-        t(when(x), 13, "regular", { color: muted, privacy: true, ...LEFT }), t(lunarFull(x.d), 13, "regular", { color: muted, minScale: 0.8, ...LEFT }))));
+        t(when(x), 13, "regular", { color: muted, privacy: true, ...LEFT }), t(lunarNum(x.d), 13, "regular", { color: muted, minScale: 0.8, ...LEFT }))));
     const empty = () => VStack({ spacing: 6, ...FULL }, Icon("calendar-check", { font: 28, style: "duotone", color: ink, fill: accent, label: "Calendar" }), second(s.at ? "Nothing planned" : "Opening", 15));
     const list = (h, font) => ZStack({ align: "topTrailing", ...FULL }, items.length ? List({ id: "day", spacing: 0 }, Header({ height: 32, padding: { trailing: 36 } }, t(head, f === "medium" ? 13 : 17, "semibold", { ...LEFT, minScale: 0.8 })), items.map(x => row(x, h, font))) : empty(),
       btn("arrow-clockwise", "Refresh", "refresh", {}, false, { margin: { trailing: -4 } }));
@@ -143,7 +142,7 @@ widget = {
     if (f === "medium") {
       const rail = VStack({ align: "leading", spacing: 0, width: 84, maxHeight: "infinity" },
         Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 84, frameAlign: "leading" },
-          second(sayDay(view, L, { weekday: "short" }) + ", " + sayDay(view, L, { month: "short" }), 15, { minScale: 0.8 }), t(partsOf(view).n, 34, "bold", { color: red }), second(lunarFull(view), 13, { color: muted, minScale: 0.8 }))),
+          second(sayDay(view, L, { weekday: "short" }) + ", " + sayDay(view, L, { month: "short" }), 15, { minScale: 0.8 }), t(partsOf(view).n, 34, "bold", { color: red }), second(lunarNum(view), 13, { color: muted, minScale: 0.8 }))),
         Spacer(), Link(addUrl(view), HStack({ spacing: 6, height: 32, padding: { horizontal: 10 }, margin: { leading: -4 }, border: { color: { color: ink, opacity: 0.2 }, width: 1 }, cornerRadius: 16 },
           Icon("plus", { font: 17, weight: "semibold", color: ink }), t("Add", 15, "semibold", { fixedSize: true }))));
       return HStack({ ...base, spacing: 12, align: "top" }, rail, list(Math.floor((ctx.height - 72) / 2), 13));
@@ -157,7 +156,7 @@ widget = {
         ZStack({ align: "topTrailing", width: 30, height: 30 },
           t(partsOf(d).n, 15, "semibold", { color: d === view ? ground : d === today ? accent : ink, width: 30, height: 30, background: d === view ? ink : "clear", clip: "circle" }),
           Circle({ fill: accent, width: 5, height: 5, offset: { x: 3, y: 1 }, hidden: !s.events.some(x => on(x, d)), privacy: true })),
-        HStack(HStack(t(lunarShort(d), 13, "regular", { color: muted, minScale: 0.8 })))))));
+        HStack(HStack(t(lunarNum(d), 13, "regular", { color: muted, minScale: 0.8 })))))));
     // The week's progress: each item on each of its days, ticked or not.
     const wk = weekOf(view, 1).flatMap(d => itemsOf(s, d)), wdone = wk.filter(x => x.done).length;
     const week = VStack({ align: "leading", spacing: 8, height: 40, ...LEFT },
@@ -171,14 +170,13 @@ widget = {
   extraWide: ctx => widget.render(ctx),
   lockScreen: {
     circular: ctx => { const d = dayOf(ctx.now, ctx.timeZone), n = itemsOf(ctx.state, d).filter(x => !x.done).length;
-      const [ld, lm] = lunarOf(d);
-      return VStack({ spacing: 0 }, Text(ld + "/" + lm, { font: 13, color: "secondary", lineLimit: 1, minScale: 0.6 }), Text(String(n), { font: 20, weight: "semibold", lineLimit: 1, minScale: 0.6, privacy: true })); },
+      return VStack({ spacing: 0 }, Text(lunarNum(d), { font: 13, color: "secondary", lineLimit: 1, minScale: 0.6 }), Text(String(n), { font: 20, weight: "semibold", lineLimit: 1, minScale: 0.6, privacy: true })); },
     rectangular: ctx => { const d = dayOf(ctx.now, ctx.timeZone), all = itemsOf(ctx.state, d), left = all.filter(x => !x.done), nx = left.find(x => x.a && x.b > ctx.now) || left[0];
       const hm = x => formatOf(ctx.locale, { hour: "numeric", minute: "2-digit", hour12: ctx.units.hours === 12, timeZone: ctx.timeZone }).format(new Date(x));
       return VStack({ align: "leading", spacing: 0, maxWidth: "infinity", frameAlign: "leading" },
         Text(left.length ? count(left.length, "item") + " today" : "Nothing left today", { font: 15, weight: "semibold", lineLimit: 1 }),
         nx ? Text(nx.t, { font: 15, lineLimit: 1, privacy: true }) : Text("Free time", { font: 15, color: "secondary" }),
-        Text((nx && nx.a ? hm(nx.a) + " · " : "") + lunarFull(d), { font: 15, color: "secondary", lineLimit: 1, minScale: 0.6, privacy: !!(nx && nx.a) })); },
-    inline: ctx => { const n = itemsOf(ctx.state, dayOf(ctx.now, ctx.timeZone)).filter(x => !x.done).length; const [ld, lm] = lunarOf(dayOf(ctx.now, ctx.timeZone)); return Text((n ? count(n, "item") : "Day clear") + " · ÂL " + ld + "/" + lm); },
+        Text((nx && nx.a ? hm(nx.a) + " · " : "") + lunarNum(d), { font: 15, color: "secondary", lineLimit: 1, minScale: 0.6, privacy: !!(nx && nx.a) })); },
+    inline: ctx => { const n = itemsOf(ctx.state, dayOf(ctx.now, ctx.timeZone)).filter(x => !x.done).length; return Text((n ? count(n, "item") : "Day clear") + " · " + lunarNum(dayOf(ctx.now, ctx.timeZone))); },
   },
 };

@@ -1,5 +1,5 @@
 {
- "skill": "ac03dee0.d604c40e",
+ "skill": "ac03dee0.0eb2d9e5",
  "harness": "1.1",
  "name": "My Week Planner",
  "prompt": "A widget for iPhone and iPad that shows my calendar from Google Calendar, all my calendars, not only the main one: each day and week with its events and to-dos, a MinimaList-style list with tick boxes, and add task right on the widget. Input Vietnamese calendar (lịch âm) under the date, tiny number is ok.Always keep update realtime fastest with Google Calendar.",
