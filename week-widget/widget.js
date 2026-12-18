@@ -19,6 +19,39 @@ const sayDay = (day, locale, options = { weekday: "short", month: "short", day: 
 const count = (n, one, many = one + "s") => n + " " + (+n === 1 ? one : many);
 const daysFrom = (first, n) => Array.from({ length: n }, (_, i) => first + i);
 const midnights = (now, n = 3) => Array.from({ length: n }, (_, i) => { const d = new Date(now); return { at: new Date(d.getFullYear(), d.getMonth(), d.getDate() + i + 1).getTime() + 1000, state: {} }; });
+// The moon (Meeus, Astronomical Algorithms, chapter 49: right to about 3 minutes). moonPhase(k) is the moment in ms of phase k: whole numbers are new moons, + 0.25 the first quarter, + 0.5 the full moon, + 0.75 the last quarter.
+const moonPhase = k => {
+  const T = k / 1236.85, E = 1 - 0.002516 * T, r = Math.PI / 180, q = Math.round((k % 1 + 1) % 1 * 4);
+  const M = (2.5534 + 29.1053567 * k) * r, A = (201.5643 + 385.81693528 * k + 0.0107582 * T * T) * r, F = (160.7108 + 390.67050284 * k - 0.0016118 * T * T) * r, O = (124.7746 - 1.56375588 * k) * r, s = Math.sin, c = Math.cos;
+  const fix = q % 2 === 0
+    ? (q ? -0.40614 : -0.4072) * s(A) + (q ? 0.17302 : 0.17241) * E * s(M) + (q ? 0.01614 : 0.01608) * s(2 * A) + (q ? 0.01043 : 0.01039) * s(2 * F) + (q ? 0.00734 : 0.00739) * E * s(A - M) - (q ? 0.00515 : 0.00514) * E * s(A + M) + (q ? 0.00209 : 0.00208) * E * E * s(2 * M)
+      - 0.00111 * s(A - 2 * F) - 0.00057 * s(A + 2 * F) + 0.00056 * E * s(2 * A + M) - 0.00042 * s(3 * A) + 0.00042 * E * s(M + 2 * F) + 0.00038 * E * s(M - 2 * F) - 0.00024 * E * s(2 * A - M) - 0.00017 * s(O)
+    : -0.62801 * s(A) + 0.17172 * E * s(M) - 0.01183 * E * s(A + M) + 0.00862 * s(2 * A) + 0.00804 * s(2 * F) + 0.00454 * E * s(A - M) + 0.00204 * E * E * s(2 * M) - 0.0018 * s(A - 2 * F) - 0.0007 * s(A + 2 * F) - 0.0004 * s(3 * A)
+      - 0.00034 * E * s(2 * A - M) + 0.00032 * E * s(M + 2 * F) + 0.00032 * E * s(M - 2 * F) - 0.00028 * E * E * s(A + 2 * M) + 0.00027 * E * s(2 * A + M) - 0.00017 * s(O)
+      + (q === 1 ? 1 : -1) * (0.00306 - 0.00038 * E * c(M) + 0.00026 * c(A));
+  return (2451550.09766 + 29.530588861 * k + 0.00015437 * T * T + fix - 2440587.5) * DAY - 70000;   // the tables give Terrestrial Time, which is about 70 s ahead of the clocks
+};
+const MOON_0 = 10962.76, MOON_MONTH = 29.530588861;   // the new moon of k = 0 (Jan 6 2000), in days since 1970, and the mean month in days: only to find the k near a moment
+// The Vietnamese lunar calendar, on the new moons of moonPhase (parts.js), in Vietnam's zone (UTC+7).
+// A lunar month starts on the day of its new moon there. Month 11 holds the winter solstice; a year of 13 months repeats the first month with no new solar term.
+const INT = Math.floor, PI = Math.PI, DR = PI / 180, VN = 7 / 24;
+const nm = k => INT(moonPhase(k) / DAY + VN), kOf = day => INT((day - MOON_0) / MOON_MONTH);
+const sunLong = jdn => { const T = (jdn - 2451545) / 36525, T2 = T * T, M = 357.5291 + 35999.0503 * T - 0.0001559 * T2 - 0.00000048 * T * T2;
+  const L = (280.46645 + 36000.76983 * T + 0.0003032 * T2 + (1.9146 - 0.004817 * T - 0.000014 * T2) * Math.sin(DR * M) + (0.019993 - 0.000101 * T) * Math.sin(DR * 2 * M) + 0.00029 * Math.sin(DR * 3 * M)) * DR;
+  return L - PI * 2 * INT(L / (PI * 2)); };
+const termOf = day => INT(sunLong(day + 2440588 - 0.5 - VN) / PI * 6);   // the solar term in force at the start of that day, 0 to 11
+const month11 = y => { const k = kOf(dayAt(y, 12, 31)), a = nm(k); return termOf(a) >= 9 ? nm(k - 1) : a; };
+const leapOff = a11 => { const k = Math.round((a11 - MOON_0) / MOON_MONTH); let last, i = 1, arc = termOf(nm(k + i)); do { last = arc; arc = termOf(nm(k + ++i)); } while (arc !== last && i < 14); return i - 1; };
+const LUNAR = new Map(), lunarOf = day => { if (LUNAR.has(day)) return LUNAR.get(day);   // [day, month, leap]
+  const k = kOf(day), y = partsOf(day).year;
+  let start = nm(k + 1); if (start > day) start = nm(k); if (start > day) start = nm(k - 1);
+  let a11 = month11(y), b11 = a11; if (a11 >= start) a11 = month11(y - 1); else b11 = month11(y + 1);
+  const diff = Math.round((start - a11) / MOON_MONTH); let m = diff + 11, leap = false;
+  if (b11 - a11 > 365) { const lo = leapOff(a11); if (diff >= lo) { m = diff + 10; leap = diff === lo; } }
+  const r = [day - start + 1, m > 12 ? m - 12 : m, leap]; LUNAR.set(day, r); return r; };
+// Under a date, as Vietnamese calendars write it: the lunar day, and "Thg 11" on the first of a lunar month.
+const lunarShort = day => { const [d, m, leap] = lunarOf(day); return d === 1 ? "Thg " + m + (leap ? "n" : "") : String(d); };
+const lunarFull = day => { const [d, m, leap] = lunarOf(day); return "ÂL " + d + "/" + m + (leap ? " nhuận" : ""); };
 const weekOf = (day, firstWeekday = 0) => daysFrom(day - (partsOf(day).weekday - firstWeekday + 7) % 7, 7);
 
 const { ground, ink, muted, accent, t, second, root: base } = system({ ground: { light: "#FFFFFF", dark: "#111214" }, well: { light: "#F2F2F4", dark: "#1E1F22" }, ink: { light: "#111111", dark: "#F2F2F2" }, gray: { light: "#111111B3", dark: "#F2F2F2B3" }, muted: { light: "#1111119E", dark: "#F2F2F28C" }, accent: { light: "#C8262E", dark: "#FF6B6B" } });
@@ -109,7 +142,7 @@ widget = {
     if (f === "medium") {
       const rail = VStack({ align: "leading", spacing: 0, width: 84, maxHeight: "infinity" },
         Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 84, frameAlign: "leading" },
-          second(sayDay(view, L, { weekday: "short" }) + ", " + sayDay(view, L, { month: "short" }), 15, { minScale: 0.8 }), t(partsOf(view).n, 34, "bold", { color: red }))),
+          second(sayDay(view, L, { weekday: "short" }) + ", " + sayDay(view, L, { month: "short" }), 15, { minScale: 0.8 }), t(partsOf(view).n, 34, "bold", { color: red }), second(lunarFull(view), 13, { color: muted, minScale: 0.8 }))),
         Spacer(), Link(addUrl(view), HStack({ spacing: 6, height: 32, padding: { horizontal: 10 }, margin: { leading: -4 }, border: { color: { color: ink, opacity: 0.2 }, width: 1 }, cornerRadius: 16 },
           Icon("plus", { font: 17, weight: "semibold", color: ink }), t("Add", 15, "semibold", { fixedSize: true }))));
       return HStack({ ...base, spacing: 12, align: "top" }, rail, list(Math.floor((ctx.height - 72) / 2), 13));
@@ -117,10 +150,13 @@ widget = {
     const top = HStack({ height: 52, ...LEFT },
       Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 180, frameAlign: "leading" }, second(sayDay(view, L, { month: "long", day: "numeric", year: "numeric" }), 15, { minScale: 0.8 }), t(sayDay(view, L, { weekday: "long" }), 28, "bold", { color: red, minScale: 0.8 }))),
       Spacer(), HStack({ spacing: 8, margin: { trailing: -4 } }, nav(7), Link(addUrl(view), Icon("plus", { label: "Add task", font: 17, weight: "bold", color: ink, width: 32, height: 32 }))));
-    const strip = HStack({ spacing: 0, height: 56, ...LEFT }, weekOf(view, 1).map(d => Button({ action: "pick", args: { day: d }, maxWidth: "infinity" },
-      VStack({ spacing: 2, maxWidth: "infinity" }, t(sayDay(d, L, { weekday: "narrow" }), 13, "regular", { color: muted }),
-        t(partsOf(d).n, 15, "semibold", { color: d === view ? ground : d === today ? accent : ink, width: 32, height: 32, background: d === view ? ink : "clear", clip: "circle" }),
-        Circle({ fill: accent, width: 4, height: 4, hidden: !s.events.some(x => on(x, d)), privacy: true })))));
+    // Weekday, the date (a dot at its corner on days with events), the lunar day under it.
+    const strip = HStack({ spacing: 0, height: 62, ...LEFT }, weekOf(view, 1).map(d => Button({ action: "pick", args: { day: d }, maxWidth: "infinity" },
+      VStack({ spacing: 0, maxWidth: "infinity" }, t(sayDay(d, L, { weekday: "narrow" }), 13, "regular", { color: muted }),
+        ZStack({ align: "topTrailing", width: 30, height: 30 },
+          t(partsOf(d).n, 15, "semibold", { color: d === view ? ground : d === today ? accent : ink, width: 30, height: 30, background: d === view ? ink : "clear", clip: "circle" }),
+          Circle({ fill: accent, width: 5, height: 5, offset: { x: 3, y: 1 }, hidden: !s.events.some(x => on(x, d)), privacy: true })),
+        HStack(HStack(t(lunarShort(d), 13, "regular", { color: muted, minScale: 0.8 })))))));
     // The week's progress: each item on each of its days, ticked or not.
     const wk = weekOf(view, 1).flatMap(d => itemsOf(s, d)), wdone = wk.filter(x => x.done).length;
     const week = VStack({ align: "leading", spacing: 8, height: 40, ...LEFT },
@@ -128,7 +164,7 @@ widget = {
       Progress({ value: wdone, total: Math.max(1, wk.length), tint: accent, privacy: true }));
     const fit = (room, min) => { const n = Math.max(1, Math.floor((room - 32) / min)); return Math.floor((room - 32) / n); };
     if (f === "extraWide") return HStack({ ...base, spacing: 32, align: "top" }, VStack({ align: "leading", spacing: 12, ...FULL }, top, strip, Spacer(), week), VStack({ ...FULL }, list(fit(ctx.height - 40, 56), 13)));
-    const xl = f === "extraLarge", room = ctx.height - 40 - 52 - 56 - 24 - (xl ? 52 : 0);
+    const xl = f === "extraLarge", room = ctx.height - 40 - 52 - 62 - 24 - (xl ? 52 : 0);
     return VStack({ ...base, align: "leading", spacing: 12 }, top, strip, VStack({ maxWidth: "infinity", height: room }, list(fit(room, xl ? 48 : 37), 13)), xl ? week : null);
   },
   extraWide: ctx => widget.render(ctx),
