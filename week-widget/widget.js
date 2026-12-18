@@ -128,7 +128,8 @@ widget = {
     // Small: 1 item a page, its whole title, its time beside the tick.
     const card = (x, h) => VStack({ align: "leading", spacing: 4, height: h, ...LEFT },
       t(x.t, 15, "semibold", { color: x.done ? muted : ink, lineLimit: 3, privacy: true, ...LEFT }), Spacer({ minLength: 0 }),
-      HStack({ spacing: 4, ...LEFT }, tick(x), t(when(x), 13, "regular", { color: muted, privacy: true, ...LEFT })));
+      HStack({ spacing: 4, ...LEFT }, tick(x), VStack({ align: "leading", spacing: 0, ...LEFT },
+        t(when(x), 13, "regular", { color: muted, privacy: true, ...LEFT }), t(lunarFull(x.d), 13, "regular", { color: muted, minScale: 0.8, ...LEFT }))));
     const empty = () => VStack({ spacing: 6, ...FULL }, Icon("calendar-check", { font: 28, style: "duotone", color: ink, fill: accent, label: "Calendar" }), second(s.at ? "Nothing planned" : "Opening", 15));
     const list = (h, font) => ZStack({ align: "topTrailing", ...FULL }, items.length ? List({ id: "day", spacing: 0 }, Header({ height: 32, padding: { trailing: 36 } }, t(head, f === "medium" ? 13 : 17, "semibold", { ...LEFT, minScale: 0.8 })), items.map(x => row(x, h, font))) : empty(),
       btn("arrow-clockwise", "Refresh", "refresh", {}, false, { margin: { trailing: -4 } }));
@@ -170,13 +171,14 @@ widget = {
   extraWide: ctx => widget.render(ctx),
   lockScreen: {
     circular: ctx => { const d = dayOf(ctx.now, ctx.timeZone), n = itemsOf(ctx.state, d).filter(x => !x.done).length;
-      return VStack({ spacing: 0 }, Icon("calendar-check", { font: 17, label: "Today" }), Text(String(n), { font: 20, weight: "semibold", lineLimit: 1, minScale: 0.6, privacy: true })); },
+      const [ld, lm] = lunarOf(d);
+      return VStack({ spacing: 0 }, Text(ld + "/" + lm, { font: 13, color: "secondary", lineLimit: 1, minScale: 0.6 }), Text(String(n), { font: 20, weight: "semibold", lineLimit: 1, minScale: 0.6, privacy: true })); },
     rectangular: ctx => { const d = dayOf(ctx.now, ctx.timeZone), all = itemsOf(ctx.state, d), left = all.filter(x => !x.done), nx = left.find(x => x.a && x.b > ctx.now) || left[0];
       const hm = x => formatOf(ctx.locale, { hour: "numeric", minute: "2-digit", hour12: ctx.units.hours === 12, timeZone: ctx.timeZone }).format(new Date(x));
       return VStack({ align: "leading", spacing: 0, maxWidth: "infinity", frameAlign: "leading" },
         Text(left.length ? count(left.length, "item") + " today" : "Nothing left today", { font: 15, weight: "semibold", lineLimit: 1 }),
         nx ? Text(nx.t, { font: 15, lineLimit: 1, privacy: true }) : Text("Free time", { font: 15, color: "secondary" }),
-        nx && nx.a ? Text(hm(nx.a), { font: 15, color: "secondary", lineLimit: 1, privacy: true }) : null); },
-    inline: ctx => { const n = itemsOf(ctx.state, dayOf(ctx.now, ctx.timeZone)).filter(x => !x.done).length; return Text(n ? count(n, "item") + " today" : "Day clear"); },
+        Text((nx && nx.a ? hm(nx.a) + " · " : "") + lunarFull(d), { font: 15, color: "secondary", lineLimit: 1, minScale: 0.6, privacy: !!(nx && nx.a) })); },
+    inline: ctx => { const n = itemsOf(ctx.state, dayOf(ctx.now, ctx.timeZone)).filter(x => !x.done).length; const [ld, lm] = lunarOf(dayOf(ctx.now, ctx.timeZone)); return Text((n ? count(n, "item") : "Day clear") + " · ÂL " + ld + "/" + lm); },
   },
 };
