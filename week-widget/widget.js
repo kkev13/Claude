@@ -97,7 +97,7 @@ const on = (x, d) => x.s <= d && x.e >= d;
 const itemsOf = (s, d) => s.events.filter(x => on(x, d)).map(x => ({ ...x, d, key: x.id + "@" + d, done: !!(x.k && s.fade[x.id]), at: +s.fade[x.id] || 0 }))
   .sort((p, q) => (p.a && p.s === d ? 1 : 0) - (q.a && q.s === d ? 1 : 0) || p.a - q.a);
 // A ticked task stays, dimmed, for FADE ms with a trash can in its box (that tap deletes it from Google Calendar, for each device), then leaves this device's list to make room.
-const FADE = 5000, shown = (x, now, s) => !x.done || now - x.at < FADE || (s && s.armed?.id === x.id && s.armed.until > now);
+const FADE = 10000, shown = (x, now, s) => !x.done || now - x.at < FADE || (s && s.armed?.id === x.id && s.armed.until > now);
 // A task is late once its time or its day is over and it is not done.
 const late = (x, now, today) => !!x.k && !x.done && (x.a ? x.b < now : x.e < today);
 // Today: the late tasks of the last week first, each on its last day; then the picked day whole, then each later item once, on the day it starts.
