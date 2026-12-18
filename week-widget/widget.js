@@ -150,12 +150,12 @@ widget = {
     const top = HStack({ height: 52, ...LEFT },
       Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 180, frameAlign: "leading" }, second(sayDay(view, L, { month: "long", day: "numeric", year: "numeric" }), 15, { minScale: 0.8 }), t(sayDay(view, L, { weekday: "long" }), 28, "bold", { color: red, minScale: 0.8 }))),
       Spacer(), HStack({ spacing: 8, margin: { trailing: -4 } }, nav(7), Link(addUrl(view), Icon("plus", { label: "Add task", font: 17, weight: "bold", color: ink, width: 32, height: 32 }))));
-    // Weekday, the date, a small dot under it on days with events, then the lunar day.
+    // Weekday, the date (a small dot at its corner on days with events), the lunar day under it.
     const strip = HStack({ spacing: 0, height: 62, ...LEFT }, weekOf(view, 1).map(d => Button({ action: "pick", args: { day: d }, maxWidth: "infinity" },
       VStack({ spacing: 0, maxWidth: "infinity" }, t(sayDay(d, L, { weekday: "narrow" }), 13, "regular", { color: muted }),
-        ZStack({ align: "bottom", width: 30, height: 30 },
+        ZStack({ align: "topTrailing", width: 30, height: 30 },
           t(partsOf(d).n, 15, "semibold", { color: d === view ? ground : d === today ? accent : ink, width: 30, height: 30, background: d === view ? ink : "clear", clip: "circle" }),
-          Circle({ fill: accent, width: 3, height: 3, offset: { x: 0, y: 3 }, hidden: !s.events.some(x => on(x, d)), privacy: true })),
+          Circle({ fill: accent, width: 3, height: 3, offset: { x: 2, y: 2 }, hidden: !s.events.some(x => on(x, d)), privacy: true })),
         HStack(HStack(t(lunarNum(d), 13, "regular", { color: muted, minScale: 0.8 })))))));
     // The week's progress: each item on each of its days, ticked or not.
     const wk = weekOf(view, 1).flatMap(d => itemsOf(s, d)), wdone = wk.filter(x => x.done).length;
