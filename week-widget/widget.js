@@ -62,7 +62,7 @@ const ymd = d => { const p = partsOf(d); return p.year + String(p.month).padStar
 const addUrl = d => "https://calendar.google.com/calendar/r/eventedit?dates=" + ymd(d) + "/" + ymd(d + 1);
 const iso = d => { const p = partsOf(d), two = n => String(n).padStart(2, "0"); return p.year + "-" + two(p.month) + "-" + two(p.n) + "T00:00:00"; };
 
-// Task (a tick box) or event (no box), from what the calendar says and then from the title.
+// Task (with Done) or event (no control), from what the calendar says and then from the title.
 // #task or #event in a title settles it. Birthdays, holidays, invites, video calls and items over several days are events.
 // Then a title that starts with a to-do verb is a task; one that names a meeting, a meal or an outing is an event.
 // Left over: all-day items are tasks, timed ones events.
@@ -82,37 +82,37 @@ const isTask = (e, cal, many) => {
   return !e.start?.dateTime;
 };
 // Google leaves the list out when there is no event. Another shape is a failure.
-const rowsOf = ({ data: d }, zone, cal = "") => {
+const rowsOf = ({ data: d }, zone, cal = "", c = 0) => {
   if (d && d.timeZone && d.events === undefined && !d.nextPageToken) return [];
   if (!d || !Array.isArray(d.events)) throw new Error("list_events gave another shape");
   return d.events.filter(e => e && e.status !== "cancelled" && !/^working/i.test(e.eventType || "") && !e.attendees?.some?.(p => p?.self && p.responseStatus === "declined")).map(e => {
     const allDay = !e.start?.dateTime, a = allDay ? 0 : Date.parse(e.start.dateTime), b = allDay ? 0 : Date.parse(e.end?.dateTime);
     const s = dayOf(allDay ? e.start?.date : a, zone), end = allDay ? dayOf(e.end?.date, zone) - 1 : dayOf(Math.max(a, b - 1), zone);
     const last = isNaN(end) ? s : Math.max(s, end);
-    return { id: String(e.id || e.summary || s), t: String(e.summary || "Busy").replace(/\s*#(task|event)\b/gi, ""), s, e: last, a, b: isNaN(b) ? a : b, u: eidOf(e.htmlLink), k: isTask(e, cal, allDay && last > s) ? 1 : 0 };
+    return { id: String(e.id || e.summary || s), t: String(e.summary || "Busy").replace(/\s*#(task|event)\b/gi, ""), s, e: last, a, b: isNaN(b) ? a : b, u: eidOf(e.htmlLink), k: isTask(e, cal, allDay && last > s) ? 1 : 0, c };   // c: which calendar, for its delete
   }).filter(x => !isNaN(x.s));
 };
 const on = (x, d) => x.s <= d && x.e >= d;
 // Open first, then to-dos of the whole day, then by time.
-const itemsOf = (s, d) => s.events.filter(x => on(x, d)).map(x => ({ ...x, d, key: x.id + "@" + d, done: !!(x.k && s.done[x.id + "@" + d]), at: +s.done[x.id + "@" + d] || 0 }))
+const itemsOf = (s, d) => s.events.filter(x => on(x, d)).map(x => ({ ...x, d, key: x.id + "@" + d, done: !!(x.k && s.fade[x.id]), at: +s.fade[x.id] || 0 }))
   .sort((p, q) => (p.a && p.s === d ? 1 : 0) - (q.a && q.s === d ? 1 : 0) || p.a - q.a);
-// A ticked task stays, dimmed, for FADE ms, then leaves the list to make room.
+// A task marked Done is deleted from Google Calendar; here it stays, dimmed, for FADE ms, then leaves the list to make room.
 const FADE = 5000, shown = (x, now) => !x.done || now - x.at < FADE;
-// A task is late once its time or its day is over and it is not ticked.
+// A task is late once its time or its day is over and it is not done.
 const late = (x, now, today) => !!x.k && !x.done && (x.a ? x.b < now : x.e < today);
 // Today: the late tasks of the last week first, each on its last day; then the picked day whole, then each later item once, on the day it starts.
-// Late tasks of the last week; with all, also the ones ticked just now, still fading.
+// Late tasks of the last week; with all, also the ones done just now, still fading.
 const lateOf = (s, now, today, all) => daysFrom(today - 7, 7).flatMap(n => itemsOf(s, n).filter(x => x.e === n && x.k && (late(x, now, today) || all && x.done && shown(x, now))));
 const agenda = (s, d, now, today) => [...(d === today ? lateOf(s, now, today, true) : []),
   ...itemsOf(s, d), ...daysFrom(d + 1, SPAN).flatMap(n => itemsOf(s, n).filter(x => x.s === n))].filter(x => shown(x, now)).slice(0, 40);
-// Left on a day: tasks not ticked and events not over yet.
+// Left on a day: tasks not done and events not over yet.
 // Today also counts the late tasks shown above it.
 const leftOf = (s, d, now, today) => [...(d === today ? lateOf(s, now, today) : []), ...itemsOf(s, d).filter(x => x.k ? !x.done : (x.a ? x.b > now : d >= today))];
 const viewOf = (s, today) => (s.selOn === today && typeof s.sel === "number" ? s.sel : today);
 
 widget = {
   layout: 2,
-  initialState: { events: [], from: 0, at: 0, done: {}, sel: null, selOn: 0, more: false },
+  initialState: { events: [], from: 0, at: 0, sel: null, selOn: 0, more: false, cals: [], fade: {}, armed: null },
   refreshMinutes: 5,
   leftOut: { small: ["shift", "pick", "refresh"], medium: ["shift"] },
   async load(ctx) {
@@ -123,19 +123,25 @@ widget = {
     const ids = [...new Set((cd.calendars || []).map(k => String(k?.id || "")).filter(Boolean))].sort((p, q) => /#(holiday|contacts)@/.test(p) - /#(holiday|contacts)@/.test(q)).slice(0, 6);   // your own calendars first, so an event in 2 keeps their copy
     const got = await Promise.allSettled((ids.length ? ids : ["primary"]).map(calendarId =>
       connector.call("list_events", { calendarId, startTime: iso(from), endTime: iso(from + SPAN), timeZone: ctx.timeZone, orderBy: "startTime", pageSize: 100 })));
-    const cals = ids.length ? ids : ["primary"], ok = got.map((g, i) => g.status === "fulfilled" ? [g.value, cals[i]] : null).filter(Boolean);
+    const cals = ids.length ? ids : ["primary"], ok = got.map((g, i) => g.status === "fulfilled" ? [g.value, cals[i], i] : null).filter(Boolean);
     if (!ok.length) throw got[0].reason;
-    const seen = new Set(), all = ok.flatMap(([r, cal]) => rowsOf(r, ctx.timeZone, cal)).filter(x => x.e >= from && !seen.has(x.id) && seen.add(x.id)).sort((p, q) => p.s - q.s || p.a - q.a);
+    const seen = new Set(), all = ok.flatMap(([r, cal, i]) => rowsOf(r, ctx.timeZone, cal, i)).filter(x => x.e >= from && !(s.fade[x.id] > ctx.now - 600000) && !seen.has(x.id) && seen.add(x.id)).sort((p, q) => p.s - q.s || p.a - q.a);
     s.events = all.slice(0, CAP); s.more = all.length > CAP || ok.length < got.length || ok.some(([r]) => r.data?.nextPageToken); s.from = from; s.at = ctx.now;
-    for (const k of Object.keys(s.done)) if (+k.split("@").pop() < from) delete s.done[k];
+    s.cals = cals;   // a deleted task may still come back for a while: it stays out for 10 min
+    for (const k of Object.keys(s.fade)) if (s.fade[k] < ctx.now - 600000) delete s.fade[k];
   },
   timeline(ctx) { const at = ctx.state.events.filter(x => x.a > ctx.now + TEN).slice(0, 4).flatMap(x => [x.a - TEN, x.a + TEN]);
-    const fade = Object.values(ctx.state.done).map(v => +v + FADE + 200).filter(v => v > ctx.now);
+    const fade = [...Object.values(ctx.state.fade).map(v => +v + FADE + 200), ctx.state.armed?.until].filter(v => v > ctx.now);
     const due = ctx.state.events.filter(x => x.k && x.a && x.b > ctx.now).slice(0, 4).map(x => x.b + 1000);
     return [...new Set([...midnights(ctx.now).map(m => m.at), ...at, ...fade, ...due])].sort((p, q) => p - q).map(at => ({ at, state: {} })); },
   relevantNow(ctx) { return ctx.state.events.some(x => x.a && ctx.now >= x.a - TEN && ctx.now < x.a + TEN); },
   actions: {
-    async tick(ctx, args) { const d = ctx.state.done, k = String(args?.key || ""); if (!k) return; if (d[k]) delete d[k]; else d[k] = ctx.now; },
+    // Done deletes the task from its Google Calendar, so each device drops it. The first call can send nothing and throw with confirm: true.
+    async done(ctx, a) { const s = ctx.state, x = s.events.find(e => e.id === a?.id && e.k);
+      if (!x || s.fade[x.id]) return;
+      try { await connector.call("delete_event", { calendarId: s.cals[x.c] || "primary", eventId: x.id, notificationLevel: "NONE" }); }
+      catch (e) { if (!e.confirm) throw e; s.armed = { id: x.id, until: ctx.now + 20000 }; return; }
+      s.fade[x.id] = ctx.now; s.armed = null; },
     async pick(ctx, args) { ctx.state.sel = args.day; ctx.state.selOn = dayOf(ctx.now, ctx.timeZone); },
     async shift(ctx, args) { const s = ctx.state, today = dayOf(ctx.now, ctx.timeZone), v = viewOf(s, today) + (args?.by || 0);
       s.sel = Math.min(Math.max(v, s.from || today - 7), (s.from || today - 7) + SPAN - 1); s.selOn = today; },
@@ -152,18 +158,24 @@ widget = {
       : later ? later + (short ? " ahead" : " coming up") : short ? "Free" : "Free day";
     const wd = x => (x.d === view ? "" : sayDay(x.d, L, { weekday: "short" }) + " ");
     const when = x => wd(x) + (!x.a ? "All day" : dayOf(x.a, z) === x.d ? hm(x.a) : dayOf(x.b, z) === x.d ? "to " + hm(x.b) : "All day");
-    // Events have no box: a small dot holds their place, so the titles line up.
-    const mark = x => ZStack({ width: 32, height: 32, layoutPriority: 1 }, Circle({ fill: x.a && x.b < ctx.now ? muted : ink, width: 6, height: 6 }));
-    const tick = x => !x.k ? mark(x) : Button({ action: "tick", args: { key: x.key }, layoutPriority: 1 }, Icon(x.done ? "check-square" : "square", { font: 20, color: hue(x), width: 32, height: 32, fixedSize: true, label: x.done ? "Done" : "Not done" }));
+    // Done: from large on a Toggle (a Button on each row runs the iPhone out of memory), a word in medium, a check in small. Events have none.
+    const armed = x => s.armed?.id === x.id && s.armed.until > ctx.now, word = x => (x.done ? "Done" : armed(x) ? "Tap again" : "Done");
+    // Done in words, in a slot of 1 width whatever it says. VoiceOver hears the state too.
+    const say = x => (x.done ? "Done" : armed(x) ? "Tap again to delete" : "Not done");
+    const pill = x => t(word(x), 13, "semibold", { color: armed(x) ? ground : hue(x), background: armed(x) ? accent : "clear", border: { color: { color: ink, opacity: 0.2 }, width: 1 }, clip: "capsule", width: 92, height: 32, minScale: 0.9 });
+    const key = (x, h = 44) => !x.k ? null : f === "small" || f === "medium" ? Button({ action: "done", args: { id: x.id }, label: say(x), layoutPriority: 1 }, pill(x))
+      : Toggle({ isOn: x.done, style: "check", action: "done", args: { id: x.id }, label: say(x), font: 17, width: 108, height: Math.min(44, h), frameAlign: "trailing", tint: accent }, t(word(x), 13, "semibold", { color: armed(x) ? accent : hue(x) }));
     const row = (x, h, font) => {
-      const words = VStack({ height: h, ...LEFT }, Text(when(x) + " · " + x.t, { font, color: hue(x), lineLimit: 2, privacy: true, ...LEFT }));
-      return HStack({ spacing: 4, height: h, ...LEFT }, tick(x), x.u ? Link(LINK + x.u, words) : words);
+      const tall = f === "medium", words = VStack({ height: tall ? 52 : h, frameAlign: "topLeading", maxWidth: "infinity" }, Text(when(x) + " · " + x.t, { font, color: hue(x), lineLimit: tall ? 3 : 2, privacy: true, ...LEFT }));
+      // Medium: 1 item a page, its words whole across the column, Done under them.
+      if (tall) return VStack({ align: "leading", spacing: 4, height: h, ...LEFT }, x.u ? Link(LINK + x.u, words) : words, Spacer({ minLength: 0 }), key(x, h));
+      return HStack({ spacing: 8, height: h, ...LEFT }, x.u ? Link(LINK + x.u, words) : words, key(x, h));
     };
-    // Small: 1 item a page, its whole title, its time beside the tick.
-    const card = (x, h) => VStack({ align: "leading", spacing: 4, height: h, ...LEFT },
-      t(x.t, 15, "semibold", { color: hue(x), lineLimit: 3, privacy: true, ...LEFT }), Spacer({ minLength: 0 }),
-      HStack({ spacing: 4, ...LEFT }, tick(x), VStack({ align: "leading", spacing: 0, ...LEFT },
-        t(when(x), 13, "regular", { color: muted, privacy: true, ...LEFT }), t(lunarNum(x.d), 13, "regular", { color: muted, minScale: 0.8, ...LEFT }))));
+    // Small: 1 item a page, its whole title, its time beside Done.
+    const card = (x, h) => VStack({ align: "leading", spacing: 2, height: h, ...LEFT },
+      t(x.t, x.k ? 13 : 15, "semibold", { color: hue(x), lineLimit: x.k ? 2 : 3, privacy: true, ...LEFT }), Spacer({ minLength: 0 }),
+      HStack({ spacing: 8, padding: { bottom: x.k ? 6 : 0 }, ...LEFT }, t(when(x), 13, "regular", { color: muted, privacy: true, ...LEFT }), t(lunarNum(x.d), 13, "regular", { color: muted, fixedSize: true })),
+      key(x));
     const empty = () => VStack({ spacing: 6, ...FULL }, Icon("calendar-check", { font: 28, style: "duotone", color: ink, fill: accent, label: "Calendar" }), second(!s.at ? "Opening" : dayN ? "All done" : "Nothing planned", 15));
     const list = (h, font) => ZStack({ align: "topTrailing", ...FULL }, items.length ? List({ id: "day", spacing: 0 }, Header({ height: 32, padding: { trailing: 36 } }, t(head, f === "medium" ? 13 : 17, "semibold", { ...LEFT, minScale: 0.8 })), items.map(x => row(x, h, font))) : empty(),
       btn("arrow-clockwise", "Refresh", "refresh", {}, false, { margin: { trailing: -4 } }));
@@ -180,7 +192,7 @@ widget = {
           second(sayDay(view, L, { weekday: "short" }) + ", " + sayDay(view, L, { month: "short" }), 15, { minScale: 0.8 }), t(partsOf(view).n, 34, "bold", { color: red }), second(lunarNum(view), 13, { color: muted, minScale: 0.8 }))),
         Spacer(), Link(addUrl(view), HStack({ spacing: 6, height: 32, padding: { horizontal: 10 }, margin: { leading: -4 }, border: { color: { color: ink, opacity: 0.2 }, width: 1 }, cornerRadius: 16 },
           Icon("plus", { font: 17, weight: "semibold", color: ink }), t("Add", 15, "semibold", { fixedSize: true }))));
-      return HStack({ ...base, spacing: 12, align: "top" }, rail, list(Math.floor((ctx.height - 72) / 2), 13));
+      return HStack({ ...base, spacing: 12, align: "top" }, rail, list(ctx.height - 72, 13));
     }
     const top = HStack({ height: 52, ...LEFT },
       Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 180, frameAlign: "leading" }, second(sayDay(view, L, { month: "long", day: "numeric", year: "numeric" }), 15, { minScale: 0.8 }), t(sayDay(view, L, { weekday: "long" }), 28, "bold", { color: red, minScale: 0.8 }))),
@@ -192,15 +204,13 @@ widget = {
           t(partsOf(d).n, 15, "semibold", { color: d === view ? ground : d === today ? accent : ink, width: 30, height: 30, background: d === view ? ink : "clear", clip: "circle" }),
           Circle({ fill: accent, width: 3, height: 3, offset: { x: 2, y: 2 }, hidden: !s.events.some(x => on(x, d)), privacy: true })),
         HStack(HStack(t(lunarNum(d), 13, "regular", { color: muted, minScale: 0.8 })))))));
-    // The week's progress: each task on each of its days, ticked or not.
-    const wk = weekOf(view, 1).flatMap(d => itemsOf(s, d)).filter(x => x.k), wdone = wk.filter(x => x.done).length;
-    const week = VStack({ align: "leading", spacing: 8, height: 40, ...LEFT },
-      HStack({ ...LEFT }, t("This week", 15, "semibold", LEFT), t(wk.length ? wdone + " of " + wk.length + (s.more ? "+" : "") + " done" : "No tasks", 15, "regular", { color: muted, fixedSize: true, contentTransition: "numericText", privacy: true })),
-      Progress({ value: wdone, total: Math.max(1, wk.length), tint: accent, privacy: true }));
+    // The week: the tasks still open on its days (done ones are gone from the calendar).
+    const wk = [...new Set(weekOf(view, 1).flatMap(d => itemsOf(s, d)).filter(x => x.k && !x.done).map(x => x.id))].length;
+    const week = HStack({ height: 24, ...LEFT }, t("This week", 15, "semibold", LEFT), t(wk ? wk + (s.more ? "+" : "") + (wk === 1 ? " task left" : " tasks left") : "No tasks left", 15, "regular", { color: muted, fixedSize: true, contentTransition: "numericText", privacy: true }));
     const fit = (room, min) => { const n = Math.max(1, Math.floor((room - 32) / min)); return Math.floor((room - 32) / n); };
     if (f === "extraWide") return HStack({ ...base, spacing: 32, align: "top" }, VStack({ align: "leading", spacing: 12, ...FULL }, top, strip, Spacer(), week), VStack({ ...FULL }, list(fit(ctx.height - 40, 56), 13)));
-    const xl = f === "extraLarge", room = ctx.height - 40 - 52 - 62 - 24 - (xl ? 52 : 0);
-    return VStack({ ...base, align: "leading", spacing: 12 }, top, strip, VStack({ maxWidth: "infinity", height: room }, list(fit(room, xl ? 48 : 37), 13)), xl ? week : null);
+    const xl = f === "extraLarge", room = ctx.height - 40 - 52 - 62 - 16 - (xl ? 32 : 0);
+    return VStack({ ...base, align: "leading", spacing: 8 }, top, strip, VStack({ maxWidth: "infinity", height: room }, list(fit(room, xl ? 48 : 37), 13)), xl ? week : null);
   },
   extraWide: ctx => widget.render(ctx),
   lockScreen: {
