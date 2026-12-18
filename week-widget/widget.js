@@ -62,22 +62,52 @@ const ymd = d => { const p = partsOf(d); return p.year + String(p.month).padStar
 const addUrl = d => "https://calendar.google.com/calendar/r/eventedit?dates=" + ymd(d) + "/" + ymd(d + 1);
 const iso = d => { const p = partsOf(d), two = n => String(n).padStart(2, "0"); return p.year + "-" + two(p.month) + "-" + two(p.n) + "T00:00:00"; };
 
+// Task (a tick box) or event (no box), from what the calendar says and then from the title.
+// #task or #event in a title settles it. Birthdays, holidays, invites, video calls and items over several days are events.
+// Then a title that starts with a to-do verb is a task; one that names a meeting, a meal or an outing is an event.
+// Left over: all-day items are tasks, timed ones events.
+const words = (list, start) => new RegExp((start ? "^" : "(^|[^\\p{L}])") + "(" + list.join("|") + ")($|[^\\p{L}])", "iu");
+const BIG = words(["birthday", "bday", "sinh nhật", "meeting", "họp", "wedding", "đám cưới", "đám hỏi", "party", "tiệc", "flight", "chuyến bay", "concert", "holiday", "nghỉ lễ", "giỗ", "anniversary", "kỷ niệm"]);
+const TODO = words(["post", "shoot", "film", "edit", "send", "email", "reply", "buy", "order", "pay", "submit", "finish", "write", "draft", "review", "prepare", "prep", "book", "fix", "clean", "upload", "publish", "call", "text", "renew", "check", "plan", "update", "pick up", "return", "đăng", "quay", "chụp", "dựng", "gửi", "mua", "nộp", "làm", "viết", "sửa", "chuẩn bị", "đặt", "thanh toán", "trả", "dọn", "học", "ôn", "hoàn thành", "kiểm tra", "liên hệ", "gọi", "soạn", "lên bài", "duyệt", "giao", "nhận", "chốt", "hạn", "deadline", "due", "todo", "to-do", "task"], true);
+const OUT = words(["call", "lunch", "dinner", "breakfast", "brunch", "coffee", "cafe", "cà phê", "hangout", "hang out", "đi chơi", "gặp", "trip", "du lịch", "market", "chợ", "festival", "gym", "yoga", "class", "lớp", "workshop", "event", "sự kiện", "launch", "mở bán", "ra mắt", "interview", "phỏng vấn", "appointment", "hẹn", "khám", "date", "movie", "phim", "show", "game", "match", "trận"]);
+const isTask = (e, cal, many) => {
+  const title = String(e.summary || ""), head = title.replace(/^(\s*(\[[^\]]*\]|[^\p{L}\p{N}]))+/u, "");
+  if (/#task\b/i.test(title)) return true;
+  if (/#event\b/i.test(title)) return false;
+  if (/birthday|fromgmail|outofoffice|focustime/i.test(e.eventType || "") || /#(holiday|contacts)@/.test(cal)) return false;
+  if (e.hangoutLink || e.conferenceData || e.attendees?.some?.(p => p && !p.self && !p.resource)) return false;
+  if (many || BIG.test(title)) return false;
+  if (TODO.test(head)) return true;
+  if (OUT.test(title) || e.location) return false;
+  return !e.start?.dateTime;
+};
 // Google leaves the list out when there is no event. Another shape is a failure.
-const rowsOf = ({ data: d }, zone) => {
+const rowsOf = ({ data: d }, zone, cal = "") => {
   if (d && d.timeZone && d.events === undefined && !d.nextPageToken) return [];
   if (!d || !Array.isArray(d.events)) throw new Error("list_events gave another shape");
   return d.events.filter(e => e && e.status !== "cancelled" && !/^working/i.test(e.eventType || "") && !e.attendees?.some?.(p => p?.self && p.responseStatus === "declined")).map(e => {
     const allDay = !e.start?.dateTime, a = allDay ? 0 : Date.parse(e.start.dateTime), b = allDay ? 0 : Date.parse(e.end?.dateTime);
     const s = dayOf(allDay ? e.start?.date : a, zone), end = allDay ? dayOf(e.end?.date, zone) - 1 : dayOf(Math.max(a, b - 1), zone);
-    return { id: String(e.id || e.summary || s), t: String(e.summary || "Busy"), s, e: isNaN(end) ? s : Math.max(s, end), a, b: isNaN(b) ? a : b, u: eidOf(e.htmlLink) };
+    const last = isNaN(end) ? s : Math.max(s, end);
+    return { id: String(e.id || e.summary || s), t: String(e.summary || "Busy").replace(/\s*#(task|event)\b/gi, ""), s, e: last, a, b: isNaN(b) ? a : b, u: eidOf(e.htmlLink), k: isTask(e, cal, allDay && last > s) ? 1 : 0 };
   }).filter(x => !isNaN(x.s));
 };
 const on = (x, d) => x.s <= d && x.e >= d;
 // Open first, then to-dos of the whole day, then by time.
-const itemsOf = (s, d) => s.events.filter(x => on(x, d)).map(x => ({ ...x, d, key: x.id + "@" + d, done: !!s.done[x.id + "@" + d] }))
+const itemsOf = (s, d) => s.events.filter(x => on(x, d)).map(x => ({ ...x, d, key: x.id + "@" + d, done: !!(x.k && s.done[x.id + "@" + d]), at: +s.done[x.id + "@" + d] || 0 }))
   .sort((p, q) => (p.a && p.s === d ? 1 : 0) - (q.a && q.s === d ? 1 : 0) || p.a - q.a);
-// The picked day whole, then each later item once, on the day it starts.
-const agenda = (s, d) => [...itemsOf(s, d), ...daysFrom(d + 1, SPAN).flatMap(n => itemsOf(s, n).filter(x => x.s === n))].slice(0, 40);
+// A ticked task stays, dimmed, for FADE ms, then leaves the list to make room.
+const FADE = 5000, shown = (x, now) => !x.done || now - x.at < FADE;
+// A task is late once its time or its day is over and it is not ticked.
+const late = (x, now, today) => !!x.k && !x.done && (x.a ? x.b < now : x.e < today);
+// Today: the late tasks of the last week first, each on its last day; then the picked day whole, then each later item once, on the day it starts.
+// Late tasks of the last week; with all, also the ones ticked just now, still fading.
+const lateOf = (s, now, today, all) => daysFrom(today - 7, 7).flatMap(n => itemsOf(s, n).filter(x => x.e === n && x.k && (late(x, now, today) || all && x.done && shown(x, now))));
+const agenda = (s, d, now, today) => [...(d === today ? lateOf(s, now, today, true) : []),
+  ...itemsOf(s, d), ...daysFrom(d + 1, SPAN).flatMap(n => itemsOf(s, n).filter(x => x.s === n))].filter(x => shown(x, now)).slice(0, 40);
+// Left on a day: tasks not ticked and events not over yet.
+// Today also counts the late tasks shown above it.
+const leftOf = (s, d, now, today) => [...(d === today ? lateOf(s, now, today) : []), ...itemsOf(s, d).filter(x => x.k ? !x.done : (x.a ? x.b > now : d >= today))];
 const viewOf = (s, today) => (s.selOn === today && typeof s.sel === "number" ? s.sel : today);
 
 widget = {
@@ -90,20 +120,22 @@ widget = {
     // Every calendar of the account, as the Calendar app shows them: 1 list, then their events side by side.
     const c = await connector.call("list_calendars", {}), cd = c.data;
     if (!cd || (cd.calendars !== undefined && !Array.isArray(cd.calendars))) throw new Error("list_calendars gave another shape");
-    const ids = [...new Set((cd.calendars || []).map(k => String(k?.id || "")).filter(Boolean))].slice(0, 6);
+    const ids = [...new Set((cd.calendars || []).map(k => String(k?.id || "")).filter(Boolean))].sort((p, q) => /#(holiday|contacts)@/.test(p) - /#(holiday|contacts)@/.test(q)).slice(0, 6);   // your own calendars first, so an event in 2 keeps their copy
     const got = await Promise.allSettled((ids.length ? ids : ["primary"]).map(calendarId =>
       connector.call("list_events", { calendarId, startTime: iso(from), endTime: iso(from + SPAN), timeZone: ctx.timeZone, orderBy: "startTime", pageSize: 100 })));
-    const ok = got.filter(g => g.status === "fulfilled").map(g => g.value);
+    const cals = ids.length ? ids : ["primary"], ok = got.map((g, i) => g.status === "fulfilled" ? [g.value, cals[i]] : null).filter(Boolean);
     if (!ok.length) throw got[0].reason;
-    const seen = new Set(), all = ok.flatMap(r => rowsOf(r, ctx.timeZone)).filter(x => x.e >= from && !seen.has(x.id) && seen.add(x.id)).sort((p, q) => p.s - q.s || p.a - q.a);
-    s.events = all.slice(0, CAP); s.more = all.length > CAP || ok.length < got.length || ok.some(r => r.data?.nextPageToken); s.from = from; s.at = ctx.now;
+    const seen = new Set(), all = ok.flatMap(([r, cal]) => rowsOf(r, ctx.timeZone, cal)).filter(x => x.e >= from && !seen.has(x.id) && seen.add(x.id)).sort((p, q) => p.s - q.s || p.a - q.a);
+    s.events = all.slice(0, CAP); s.more = all.length > CAP || ok.length < got.length || ok.some(([r]) => r.data?.nextPageToken); s.from = from; s.at = ctx.now;
     for (const k of Object.keys(s.done)) if (+k.split("@").pop() < from) delete s.done[k];
   },
   timeline(ctx) { const at = ctx.state.events.filter(x => x.a > ctx.now + TEN).slice(0, 4).flatMap(x => [x.a - TEN, x.a + TEN]);
-    return [...midnights(ctx.now).map(m => m.at), ...at].sort((p, q) => p - q).map(at => ({ at, state: {} })); },
+    const fade = Object.values(ctx.state.done).map(v => +v + FADE + 200).filter(v => v > ctx.now);
+    const due = ctx.state.events.filter(x => x.k && x.a && x.b > ctx.now).slice(0, 4).map(x => x.b + 1000);
+    return [...new Set([...midnights(ctx.now).map(m => m.at), ...at, ...fade, ...due])].sort((p, q) => p - q).map(at => ({ at, state: {} })); },
   relevantNow(ctx) { return ctx.state.events.some(x => x.a && ctx.now >= x.a - TEN && ctx.now < x.a + TEN); },
   actions: {
-    async tick(ctx, args) { const d = ctx.state.done, k = String(args?.key || ""); if (!k) return; if (d[k]) delete d[k]; else d[k] = true; },
+    async tick(ctx, args) { const d = ctx.state.done, k = String(args?.key || ""); if (!k) return; if (d[k]) delete d[k]; else d[k] = ctx.now; },
     async pick(ctx, args) { ctx.state.sel = args.day; ctx.state.selOn = dayOf(ctx.now, ctx.timeZone); },
     async shift(ctx, args) { const s = ctx.state, today = dayOf(ctx.now, ctx.timeZone), v = viewOf(s, today) + (args?.by || 0);
       s.sel = Math.min(Math.max(v, s.from || today - 7), (s.from || today - 7) + SPAN - 1); s.selOn = today; },
@@ -112,24 +144,27 @@ widget = {
   render(ctx) {
     const f = ctx.family, s = ctx.state, z = ctx.timeZone, L = ctx.locale, today = dayOf(ctx.now, z), view = viewOf(s, today);
     const clock = formatOf(L, { hour: "numeric", minute: "2-digit", hour12: ctx.units.hours === 12, timeZone: z }), hm = x => clock.format(new Date(x));
-    const items = agenda(s, view), open = itemsOf(s, view).filter(x => !x.done).length, red = view === today ? accent : ink;
+    const items = agenda(s, view, ctx.now, today), open = leftOf(s, view, ctx.now, today).length, red = view === today ? accent : ink;
+    const hue = x => (x.done ? muted : late(x, ctx.now, today) ? accent : ink);
     // Nothing on the day but more later: say what the list below holds.
     const short = f === "small" || f === "medium", dayN = itemsOf(s, view).length, later = items.length - dayN;
     const head = open ? (short ? open + " left" : count(open, "item") + " left") : dayN ? (short ? "Done" : "All done")
       : later ? later + (short ? " ahead" : " coming up") : short ? "Free" : "Free day";
     const wd = x => (x.d === view ? "" : sayDay(x.d, L, { weekday: "short" }) + " ");
     const when = x => wd(x) + (!x.a ? "All day" : dayOf(x.a, z) === x.d ? hm(x.a) : dayOf(x.b, z) === x.d ? "to " + hm(x.b) : "All day");
-    const tick = x => Button({ action: "tick", args: { key: x.key }, layoutPriority: 1 }, Icon(x.done ? "check-square" : "square", { font: 20, color: x.done ? muted : ink, width: 32, height: 32, fixedSize: true, label: x.done ? "Done" : "Not done" }));
+    // Events have no box: a small dot holds their place, so the titles line up.
+    const mark = x => ZStack({ width: 32, height: 32, layoutPriority: 1 }, Circle({ fill: x.a && x.b < ctx.now ? muted : ink, width: 6, height: 6 }));
+    const tick = x => !x.k ? mark(x) : Button({ action: "tick", args: { key: x.key }, layoutPriority: 1 }, Icon(x.done ? "check-square" : "square", { font: 20, color: hue(x), width: 32, height: 32, fixedSize: true, label: x.done ? "Done" : "Not done" }));
     const row = (x, h, font) => {
-      const words = VStack({ height: h, ...LEFT }, Text(when(x) + " · " + x.t, { font, color: x.done ? muted : ink, lineLimit: 2, privacy: true, ...LEFT }));
+      const words = VStack({ height: h, ...LEFT }, Text(when(x) + " · " + x.t, { font, color: hue(x), lineLimit: 2, privacy: true, ...LEFT }));
       return HStack({ spacing: 4, height: h, ...LEFT }, tick(x), x.u ? Link(LINK + x.u, words) : words);
     };
     // Small: 1 item a page, its whole title, its time beside the tick.
     const card = (x, h) => VStack({ align: "leading", spacing: 4, height: h, ...LEFT },
-      t(x.t, 15, "semibold", { color: x.done ? muted : ink, lineLimit: 3, privacy: true, ...LEFT }), Spacer({ minLength: 0 }),
+      t(x.t, 15, "semibold", { color: hue(x), lineLimit: 3, privacy: true, ...LEFT }), Spacer({ minLength: 0 }),
       HStack({ spacing: 4, ...LEFT }, tick(x), VStack({ align: "leading", spacing: 0, ...LEFT },
         t(when(x), 13, "regular", { color: muted, privacy: true, ...LEFT }), t(lunarNum(x.d), 13, "regular", { color: muted, minScale: 0.8, ...LEFT }))));
-    const empty = () => VStack({ spacing: 6, ...FULL }, Icon("calendar-check", { font: 28, style: "duotone", color: ink, fill: accent, label: "Calendar" }), second(s.at ? "Nothing planned" : "Opening", 15));
+    const empty = () => VStack({ spacing: 6, ...FULL }, Icon("calendar-check", { font: 28, style: "duotone", color: ink, fill: accent, label: "Calendar" }), second(!s.at ? "Opening" : dayN ? "All done" : "Nothing planned", 15));
     const list = (h, font) => ZStack({ align: "topTrailing", ...FULL }, items.length ? List({ id: "day", spacing: 0 }, Header({ height: 32, padding: { trailing: 36 } }, t(head, f === "medium" ? 13 : 17, "semibold", { ...LEFT, minScale: 0.8 })), items.map(x => row(x, h, font))) : empty(),
       btn("arrow-clockwise", "Refresh", "refresh", {}, false, { margin: { trailing: -4 } }));
     const btn = (icon, label, action, args, hidden, o = {}) => Button({ action, args, hidden, ...o }, Icon(icon, { label, font: 17, color: muted, width: 32, height: 32 }));
@@ -157,10 +192,10 @@ widget = {
           t(partsOf(d).n, 15, "semibold", { color: d === view ? ground : d === today ? accent : ink, width: 30, height: 30, background: d === view ? ink : "clear", clip: "circle" }),
           Circle({ fill: accent, width: 3, height: 3, offset: { x: 2, y: 2 }, hidden: !s.events.some(x => on(x, d)), privacy: true })),
         HStack(HStack(t(lunarNum(d), 13, "regular", { color: muted, minScale: 0.8 })))))));
-    // The week's progress: each item on each of its days, ticked or not.
-    const wk = weekOf(view, 1).flatMap(d => itemsOf(s, d)), wdone = wk.filter(x => x.done).length;
+    // The week's progress: each task on each of its days, ticked or not.
+    const wk = weekOf(view, 1).flatMap(d => itemsOf(s, d)).filter(x => x.k), wdone = wk.filter(x => x.done).length;
     const week = VStack({ align: "leading", spacing: 8, height: 40, ...LEFT },
-      HStack({ ...LEFT }, t("This week", 15, "semibold", LEFT), t(wk.length ? wdone + " of " + wk.length + (s.more ? "+" : "") + " done" : "Nothing yet", 15, "regular", { color: muted, fixedSize: true, contentTransition: "numericText", privacy: true })),
+      HStack({ ...LEFT }, t("This week", 15, "semibold", LEFT), t(wk.length ? wdone + " of " + wk.length + (s.more ? "+" : "") + " done" : "No tasks", 15, "regular", { color: muted, fixedSize: true, contentTransition: "numericText", privacy: true })),
       Progress({ value: wdone, total: Math.max(1, wk.length), tint: accent, privacy: true }));
     const fit = (room, min) => { const n = Math.max(1, Math.floor((room - 32) / min)); return Math.floor((room - 32) / n); };
     if (f === "extraWide") return HStack({ ...base, spacing: 32, align: "top" }, VStack({ align: "leading", spacing: 12, ...FULL }, top, strip, Spacer(), week), VStack({ ...FULL }, list(fit(ctx.height - 40, 56), 13)));
@@ -169,14 +204,14 @@ widget = {
   },
   extraWide: ctx => widget.render(ctx),
   lockScreen: {
-    circular: ctx => { const d = dayOf(ctx.now, ctx.timeZone), n = itemsOf(ctx.state, d).filter(x => !x.done).length;
+    circular: ctx => { const d = dayOf(ctx.now, ctx.timeZone), n = leftOf(ctx.state, d, ctx.now, d).length;
       return VStack({ spacing: 0 }, Text(lunarNum(d), { font: 13, color: "secondary", lineLimit: 1, minScale: 0.6 }), Text(String(n), { font: 20, weight: "semibold", lineLimit: 1, minScale: 0.6, privacy: true })); },
-    rectangular: ctx => { const d = dayOf(ctx.now, ctx.timeZone), all = itemsOf(ctx.state, d), left = all.filter(x => !x.done), nx = left.find(x => x.a && x.b > ctx.now) || left[0];
+    rectangular: ctx => { const d = dayOf(ctx.now, ctx.timeZone), left = leftOf(ctx.state, d, ctx.now, d), nx = left.find(x => x.a && x.b > ctx.now) || left[0];
       const hm = x => formatOf(ctx.locale, { hour: "numeric", minute: "2-digit", hour12: ctx.units.hours === 12, timeZone: ctx.timeZone }).format(new Date(x));
       return VStack({ align: "leading", spacing: 0, maxWidth: "infinity", frameAlign: "leading" },
         Text(left.length ? count(left.length, "item") + " today" : "Nothing left today", { font: 15, weight: "semibold", lineLimit: 1 }),
         nx ? Text(nx.t, { font: 15, lineLimit: 1, privacy: true }) : Text("Free time", { font: 15, color: "secondary" }),
         Text((nx && nx.a ? hm(nx.a) + " · " : "") + lunarNum(d), { font: 15, color: "secondary", lineLimit: 1, minScale: 0.6, privacy: !!(nx && nx.a) })); },
-    inline: ctx => { const n = itemsOf(ctx.state, dayOf(ctx.now, ctx.timeZone)).filter(x => !x.done).length; return Text((n ? count(n, "item") : "Day clear") + " · " + lunarNum(dayOf(ctx.now, ctx.timeZone))); },
+    inline: ctx => { const d = dayOf(ctx.now, ctx.timeZone), n = leftOf(ctx.state, d, ctx.now, d).length; return Text((n ? count(n, "item") : "Day clear") + " · " + lunarNum(dayOf(ctx.now, ctx.timeZone))); },
   },
 };
