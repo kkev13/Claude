@@ -96,15 +96,15 @@ const on = (x, d) => x.s <= d && x.e >= d;
 // Open first, then to-dos of the whole day, then by time.
 const itemsOf = (s, d) => s.events.filter(x => on(x, d)).map(x => ({ ...x, d, key: x.id + "@" + d, done: !!(x.k && s.fade[x.id]), at: +s.fade[x.id] || 0 }))
   .sort((p, q) => (p.a && p.s === d ? 1 : 0) - (q.a && q.s === d ? 1 : 0) || p.a - q.a);
-// A task marked Done is deleted from Google Calendar; here it stays, dimmed, for FADE ms, then leaves the list to make room.
-const FADE = 5000, shown = (x, now) => !x.done || now - x.at < FADE;
+// A ticked task stays, dimmed, for FADE ms with a trash can in its box (that tap deletes it from Google Calendar, for each device), then leaves this device's list to make room.
+const FADE = 5000, shown = (x, now, s) => !x.done || now - x.at < FADE || (s && s.armed?.id === x.id && s.armed.until > now);
 // A task is late once its time or its day is over and it is not done.
 const late = (x, now, today) => !!x.k && !x.done && (x.a ? x.b < now : x.e < today);
 // Today: the late tasks of the last week first, each on its last day; then the picked day whole, then each later item once, on the day it starts.
 // Late tasks of the last week; with all, also the ones done just now, still fading.
-const lateOf = (s, now, today, all) => daysFrom(today - 7, 7).flatMap(n => itemsOf(s, n).filter(x => x.e === n && x.k && (late(x, now, today) || all && x.done && shown(x, now))));
+const lateOf = (s, now, today, all) => daysFrom(today - 7, 7).flatMap(n => itemsOf(s, n).filter(x => x.e === n && x.k && (late(x, now, today) || all && x.done && shown(x, now, s))));
 const agenda = (s, d, now, today) => [...(d === today ? lateOf(s, now, today, true) : []),
-  ...itemsOf(s, d), ...daysFrom(d + 1, SPAN).flatMap(n => itemsOf(s, n).filter(x => x.s === n))].filter(x => shown(x, now)).slice(0, 40);
+  ...itemsOf(s, d), ...daysFrom(d + 1, SPAN).flatMap(n => itemsOf(s, n).filter(x => x.s === n))].filter(x => shown(x, now, s)).slice(0, 40);
 // Left on a day: tasks not done and events not over yet.
 // Today also counts the late tasks shown above it.
 const leftOf = (s, d, now, today) => [...(d === today ? lateOf(s, now, today) : []), ...itemsOf(s, d).filter(x => x.k ? !x.done : (x.a ? x.b > now : d >= today))];
@@ -112,7 +112,7 @@ const viewOf = (s, today) => (s.selOn === today && typeof s.sel === "number" ? s
 
 widget = {
   layout: 2,
-  initialState: { events: [], from: 0, at: 0, sel: null, selOn: 0, more: false, cals: [], fade: {}, armed: null },
+  initialState: { events: [], from: 0, at: 0, sel: null, selOn: 0, more: false, cals: [], fade: {}, armed: null, gone: {} },
   refreshMinutes: 5,
   leftOut: { small: ["shift", "pick", "refresh"], medium: ["shift"] },
   async load(ctx) {
@@ -125,10 +125,11 @@ widget = {
       connector.call("list_events", { calendarId, startTime: iso(from), endTime: iso(from + SPAN), timeZone: ctx.timeZone, orderBy: "startTime", pageSize: 100 })));
     const cals = ids.length ? ids : ["primary"], ok = got.map((g, i) => g.status === "fulfilled" ? [g.value, cals[i], i] : null).filter(Boolean);
     if (!ok.length) throw got[0].reason;
-    const seen = new Set(), all = ok.flatMap(([r, cal, i]) => rowsOf(r, ctx.timeZone, cal, i)).filter(x => x.e >= from && !(s.fade[x.id] > ctx.now - 600000) && !seen.has(x.id) && seen.add(x.id)).sort((p, q) => p.s - q.s || p.a - q.a);
+    const seen = new Set(), all = ok.flatMap(([r, cal, i]) => rowsOf(r, ctx.timeZone, cal, i)).filter(x => x.e >= from && !(s.gone[x.id] > ctx.now - 600000) && !seen.has(x.id) && seen.add(x.id)).sort((p, q) => p.s - q.s || p.a - q.a);
     s.events = all.slice(0, CAP); s.more = all.length > CAP || ok.length < got.length || ok.some(([r]) => r.data?.nextPageToken); s.from = from; s.at = ctx.now;
-    s.cals = cals;   // a deleted task may still come back for a while: it stays out for 10 min
-    for (const k of Object.keys(s.fade)) if (s.fade[k] < ctx.now - 600000) delete s.fade[k];
+    s.cals = cals;   // a deleted task may still come back for a while: it stays out for 10 min. A ticked one stays ticked while it is in range.
+    for (const k of Object.keys(s.gone)) if (s.gone[k] < ctx.now - 600000) delete s.gone[k];
+    for (const k of Object.keys(s.fade)) if (!s.events.some(x => x.id === k)) delete s.fade[k];
   },
   timeline(ctx) { const at = ctx.state.events.filter(x => x.a > ctx.now + TEN).slice(0, 4).flatMap(x => [x.a - TEN, x.a + TEN]);
     const fade = [...Object.values(ctx.state.fade).map(v => +v + FADE + 200), ctx.state.armed?.until].filter(v => v > ctx.now);
@@ -136,12 +137,17 @@ widget = {
     return [...new Set([...midnights(ctx.now).map(m => m.at), ...at, ...fade, ...due])].sort((p, q) => p - q).map(at => ({ at, state: {} })); },
   relevantNow(ctx) { return ctx.state.events.some(x => x.a && ctx.now >= x.a - TEN && ctx.now < x.a + TEN); },
   actions: {
-    // Done deletes the task from its Google Calendar, so each device drops it. The first call can send nothing and throw with confirm: true.
-    async done(ctx, a) { const s = ctx.state, x = s.events.find(e => e.id === a?.id && e.k);
-      if (!x || s.fade[x.id]) return;
+    // The box ticks a task on this device. In the next FADE ms the same box holds a trash can: it deletes the task from its Google Calendar, so each device drops it.
+    // The first delete can send nothing and throw with confirm: true; a second tap in 20 s goes through.
+    async tick(ctx, a) { const s = ctx.state, x = s.events.find(e => e.id === a?.id && e.k);
+      if (!x || s.gone[x.id]) return;
+      if (!s.fade[x.id]) s.fade[x.id] = ctx.now; },
+    async del(ctx, a) { const s = ctx.state, x = s.events.find(e => e.id === a?.id && e.k);
+      if (!x || !s.fade[x.id] || s.gone[x.id]) return;
+      if (ctx.now - s.fade[x.id] >= FADE && !(s.armed?.id === x.id && s.armed.until > ctx.now)) return;
       try { await connector.call("delete_event", { calendarId: s.cals[x.c] || "primary", eventId: x.id, notificationLevel: "NONE" }); }
       catch (e) { if (!e.confirm) throw e; s.armed = { id: x.id, until: ctx.now + 20000 }; return; }
-      s.fade[x.id] = ctx.now; s.armed = null; },
+      s.gone[x.id] = ctx.now; s.events = s.events.filter(e => e.id !== x.id); s.armed = null; },
     async pick(ctx, args) { ctx.state.sel = args.day; ctx.state.selOn = dayOf(ctx.now, ctx.timeZone); },
     async shift(ctx, args) { const s = ctx.state, today = dayOf(ctx.now, ctx.timeZone), v = viewOf(s, today) + (args?.by || 0);
       s.sel = Math.min(Math.max(v, s.from || today - 7), (s.from || today - 7) + SPAN - 1); s.selOn = today; },
@@ -159,23 +165,19 @@ widget = {
     const wd = x => (x.d === view ? "" : sayDay(x.d, L, { weekday: "short" }) + " ");
     const when = x => wd(x) + (!x.a ? "All day" : dayOf(x.a, z) === x.d ? hm(x.a) : dayOf(x.b, z) === x.d ? "to " + hm(x.b) : "All day");
     // Done: from large on a Toggle (a Button on each row runs the iPhone out of memory), a word in medium, a check in small. Events have none.
-    const armed = x => s.armed?.id === x.id && s.armed.until > ctx.now, word = x => (x.done ? "Done" : armed(x) ? "Tap again" : "Done");
-    // Done in words, in a slot of 1 width whatever it says. VoiceOver hears the state too.
-    const say = x => (x.done ? "Done" : armed(x) ? "Tap again to delete" : "Not done");
-    const pill = x => t(word(x), 13, "semibold", { color: armed(x) ? ground : hue(x), background: armed(x) ? accent : "clear", border: { color: { color: ink, opacity: 0.2 }, width: 1 }, clip: "capsule", width: 92, height: 32, minScale: 0.9 });
-    const key = (x, h = 44) => !x.k ? null : f === "small" || f === "medium" ? Button({ action: "done", args: { id: x.id }, label: say(x), layoutPriority: 1 }, pill(x))
-      : Toggle({ isOn: x.done, style: "check", action: "done", args: { id: x.id }, label: say(x), font: 17, width: 108, height: Math.min(44, h), frameAlign: "trailing", tint: accent }, t(word(x), 13, "semibold", { color: armed(x) ? accent : hue(x) }));
+    // The box: empty, then a trash can for FADE ms (in the accent while a second tap is asked), then the row goes. Events have a calendar mark, no box.
+    const armed = x => s.armed?.id === x.id && s.armed.until > ctx.now;
+    const key = x => !x.k ? Icon("calendar-blank", { font: 17, color: muted, width: 32, height: 32, fixedSize: true, layoutPriority: 1, label: "Event" })
+      : Button({ action: x.done ? "del" : "tick", args: { id: x.id }, layoutPriority: 1 }, Icon(x.done ? "trash" : "circle", { font: 20, color: armed(x) ? accent : hue(x), width: 32, height: 32, fixedSize: true, label: armed(x) ? "Tap again to delete" : x.done ? "Delete" : "Not done" }));
     const row = (x, h, font) => {
-      const tall = f === "medium", words = VStack({ height: tall ? 52 : h, frameAlign: "topLeading", maxWidth: "infinity" }, Text(when(x) + " · " + x.t, { font, color: hue(x), lineLimit: tall ? 3 : 2, privacy: true, ...LEFT }));
-      // Medium: 1 item a page, its words whole across the column, Done under them.
-      if (tall) return VStack({ align: "leading", spacing: 4, height: h, ...LEFT }, x.u ? Link(LINK + x.u, words) : words, Spacer({ minLength: 0 }), key(x, h));
-      return HStack({ spacing: 8, height: h, ...LEFT }, x.u ? Link(LINK + x.u, words) : words, key(x, h));
+      const words = VStack({ height: h, ...LEFT }, Text((armed(x) ? "Tap again · " : "") + when(x) + " · " + x.t, { font, color: hue(x), lineLimit: 2, privacy: true, ...LEFT }));
+      return HStack({ spacing: 4, height: h, ...LEFT }, key(x), x.u ? Link(LINK + x.u, words) : words);
     };
     // Small: 1 item a page, its whole title, its time beside Done.
-    const card = (x, h) => VStack({ align: "leading", spacing: 2, height: h, ...LEFT },
-      t(x.t, x.k ? 13 : 15, "semibold", { color: hue(x), lineLimit: x.k ? 2 : 3, privacy: true, ...LEFT }), Spacer({ minLength: 0 }),
-      HStack({ spacing: 8, padding: { bottom: x.k ? 6 : 0 }, ...LEFT }, t(when(x), 13, "regular", { color: muted, privacy: true, ...LEFT }), t(lunarNum(x.d), 13, "regular", { color: muted, fixedSize: true })),
-      key(x));
+    const card = (x, h) => VStack({ align: "leading", spacing: 4, height: h, ...LEFT },
+      t(x.t, 15, "semibold", { color: hue(x), lineLimit: 3, privacy: true, ...LEFT }), Spacer({ minLength: 0 }),
+      HStack({ spacing: 4, ...LEFT }, key(x), VStack({ align: "leading", spacing: 0, ...LEFT },
+        t(armed(x) ? "Tap again" : when(x), 13, armed(x) ? "semibold" : "regular", { color: armed(x) ? accent : muted, privacy: true, ...LEFT }), t(lunarNum(x.d), 13, "regular", { color: muted, minScale: 0.8, ...LEFT }))));
     const empty = () => VStack({ spacing: 6, ...FULL }, Icon("calendar-check", { font: 28, style: "duotone", color: ink, fill: accent, label: "Calendar" }), second(!s.at ? "Opening" : dayN ? "All done" : "Nothing planned", 15));
     const list = (h, font) => ZStack({ align: "topTrailing", ...FULL }, items.length ? List({ id: "day", spacing: 0 }, Header({ height: 32, padding: { trailing: 36 } }, t(head, f === "medium" ? 13 : 17, "semibold", { ...LEFT, minScale: 0.8 })), items.map(x => row(x, h, font))) : empty(),
       btn("arrow-clockwise", "Refresh", "refresh", {}, false, { margin: { trailing: -4 } }));
@@ -192,7 +194,7 @@ widget = {
           second(sayDay(view, L, { weekday: "short" }) + ", " + sayDay(view, L, { month: "short" }), 15, { minScale: 0.8 }), t(partsOf(view).n, 34, "bold", { color: red }), second(lunarNum(view), 13, { color: muted, minScale: 0.8 }))),
         Spacer(), Link(addUrl(view), HStack({ spacing: 6, height: 32, padding: { horizontal: 10 }, margin: { leading: -4 }, border: { color: { color: ink, opacity: 0.2 }, width: 1 }, cornerRadius: 16 },
           Icon("plus", { font: 17, weight: "semibold", color: ink }), t("Add", 15, "semibold", { fixedSize: true }))));
-      return HStack({ ...base, spacing: 12, align: "top" }, rail, list(ctx.height - 72, 13));
+      return HStack({ ...base, spacing: 12, align: "top" }, rail, list(Math.floor((ctx.height - 72) / 2), 13));
     }
     const top = HStack({ height: 52, ...LEFT },
       Button({ action: "pick", args: { day: today } }, VStack({ align: "leading", spacing: 2, width: 180, frameAlign: "leading" }, second(sayDay(view, L, { month: "long", day: "numeric", year: "numeric" }), 15, { minScale: 0.8 }), t(sayDay(view, L, { weekday: "long" }), 28, "bold", { color: red, minScale: 0.8 }))),
@@ -204,7 +206,7 @@ widget = {
           t(partsOf(d).n, 15, "semibold", { color: d === view ? ground : d === today ? accent : ink, width: 30, height: 30, background: d === view ? ink : "clear", clip: "circle" }),
           Circle({ fill: accent, width: 3, height: 3, offset: { x: 2, y: 2 }, hidden: !s.events.some(x => on(x, d)), privacy: true })),
         HStack(HStack(t(lunarNum(d), 13, "regular", { color: muted, minScale: 0.8 })))))));
-    // The week: the tasks still open on its days (done ones are gone from the calendar).
+    // The week: the tasks still open on its days (ticked or deleted ones are not).
     const wk = [...new Set(weekOf(view, 1).flatMap(d => itemsOf(s, d)).filter(x => x.k && !x.done).map(x => x.id))].length;
     const week = HStack({ height: 24, ...LEFT }, t("This week", 15, "semibold", LEFT), t(wk ? wk + (s.more ? "+" : "") + (wk === 1 ? " task left" : " tasks left") : "No tasks left", 15, "regular", { color: muted, fixedSize: true, contentTransition: "numericText", privacy: true }));
     const fit = (room, min) => { const n = Math.max(1, Math.floor((room - 32) / min)); return Math.floor((room - 32) / n); };
